@@ -1,0 +1,30 @@
+name: IBRA Car Football review
+on:
+  push:
+    branches: ['review/ibra-carball']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  carball-mocks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lua 5.4
+        run: sudo apt-get update && sudo apt-get install -y lua5.4
+      - name: Syntax and offline mock validation
+        run: |
+          luac5.4 -p scripts/ibra-carball/geometry.lua
+          luac5.4 -p scripts/ibra-carball/main.lua
+          lua5.4 tests/carball/fake-game.lua
+      - name: Pack review source only
+        run: |
+          mkdir -p review-output
+          zip -q -r review-output/IBRA-CAR-FOOTBALL-review.zip scripts/ibra-carball -x '*/store.json' '*.log'
+          unzip -t review-output/IBRA-CAR-FOOTBALL-review.zip
+          sha256sum review-output/IBRA-CAR-FOOTBALL-review.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ibra-car-football-review-only
+          path: review-output/IBRA-CAR-FOOTBALL-review.zip
+          if-no-files-found: error
