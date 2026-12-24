@@ -86,7 +86,8 @@ local function press(n,l,...)assert(pages[n],n);local f=pages[n].items[l];assert
 local function tick(n)for i=1,n do now=now+4000;timer()end end
 local function alive()local n=0;for _,w in ipairs(spawned)do if w.aliveFlag then n=n+1 end end;return n end
 local disco='Disco / الديسكو';local club='Nightclub / الملهى';local bar='Bar / البار';local beach='Private beach / الشاطئ';local dealer='Car dealership / معرض السيارات';local market='Market / الماركت';local hotel='Hotel / الفندق'
-local function setup(n,x)pos={x=x,y=0,z=0};press(n,'Set entrance here / حدد المدخل');pos={x=x+10,y=0,z=0};press(n,'Set customer area here / حدد مكان الزبائن');press(n,'Buy / شراء');press(n,'Open / فتح المشروع',true)end
+local indoor={[club]=true,[bar]=true,[disco]=true,[hotel]=true}
+local function setup(n,x)if indoor[n]then press(n,'New empty site / بناء مشروع على أرض فارغة',false)end;pos={x=x,y=0,z=0};press(n,'Set entrance here / حدد المدخل');pos={x=x+10,y=0,z=0};press(n,'Set customer area here / حدد مكان الزبائن');press(n,'Buy / شراء');press(n,'Open / فتح المشروع',true)end
 run()
 press('IBRA SPORTS / ساحات إبرا','IBRA Racing / حلبة السباق');assert(emitted[#emitted].name=='ibra:racing:open')
 press('IBRA SPORTS / ساحات إبرا','IBRA Parkour / ساحة الباركور');assert(emitted[#emitted].name=='ibra:parkour:open')
@@ -94,7 +95,7 @@ press('IBRA SPORTS / ساحات إبرا','IBRA Car Football / كرة السيا
 press('IBRA SPORTS / ساحات إبرا','بناء حلبة سباق تلقائياً');assert(emitted[#emitted].name=='ibra:racing:auto')
 press('IBRA SPORTS / ساحات إبرا','بناء ساحة باركور تلقائياً');assert(emitted[#emitted].name=='ibra:parkour:auto')
 press('IBRA SPORTS / ساحات إبرا','بناء ملعب كرة السيارات تلقائياً');assert(emitted[#emitted].name=='ibra:carball:auto')
-pos={x=0,y=0,z=0};press(club,'Set entrance here / حدد المدخل');pos={x=10,y=0,z=0};press(club,'Set customer area here / حدد مكان الزبائن');blockedSite=true;press(club,'Buy / شراء');assert(not saved.venues.club.owned,'blocked plot rejected');blockedSite=false;press(club,'Buy / شراء');assert(saved.venues.club.siteReady and saved.venues.club.owned,'flat site survey succeeds');press(club,'Open / فتح المشروع',true);setup(bar,20);pos={x=10,y=0,z=0};tick(18);assert(alive()>5,'adaptive initial crowd exceeds previous fixed limit');assert(saved.visits>5 and drinks>0 and dances>0,'venue scenarios and admissions');local clubMarkers=0;for _,m in pairs(markers)do if m.label=='IBRA_NIGHTLIFE_CLUB'then clubMarkers=clubMarkers+1;assert(m.colour=='purple')end end;assert(clubMarkers==1,'marker retry/one marker')
+pos={x=0,y=0,z=0};press(club,'Set entrance here / حدد المدخل');pos={x=10,y=0,z=0};press(club,'Set customer area here / حدد مكان الزبائن');blockedSite=true;press(club,'Buy / شراء');assert(not saved.venues.club.owned,'blocked plot rejected');blockedSite=false;press(club,'Buy / شراء');assert(not saved.venues.club.owned,'new indoor site never purchases a gazebo');press(club,'New empty site / بناء مشروع على أرض فارغة',false);press(club,'Buy / شراء');assert(saved.venues.club.owned,'explicit existing location is still available');press(club,'Open / فتح المشروع',true);setup(bar,20);pos={x=10,y=0,z=0};tick(18);assert(alive()>5,'adaptive initial crowd exceeds previous fixed limit');assert(saved.visits>5 and drinks>0 and dances>0,'venue scenarios and admissions');local clubMarkers=0;for _,m in pairs(markers)do if m.label=='IBRA_NIGHTLIFE_CLUB'then clubMarkers=clubMarkers+1;assert(m.colour=='purple')end end;assert(clubMarkers==1,'marker retry/one marker')
 local old=saved.visits;events['ibra:arena:active']('ibra:arena:active',{id='racing'});assert(alive()==staffSpawned or alive()<6);tick(5);assert(saved.visits==old,'admissions pause during sports');events['ibra:arena:ended']('ibra:arena:ended',{id='racing'});tick(120);assert(saved.visits>old+5,'admissions continue after previous guests depart')
 -- independent overnight hours, closing only one property must not terminate the other.
 press(club,'Opening hour / ساعة الفتح',9);press(club,'Closing hour / ساعة الإغلاق',17);assert(saved.venues.club.open==8 and saved.venues.club.close==16)
@@ -137,32 +138,37 @@ raisedTest=false
 for _,l in ipairs(logs)do assert(not l:find('exception') and not l:find('tick stopped') and not l:find('skipped'),l)end
 print('PASS: seven venue types; >5 guests; continuous visits; independent hours; activity tasks; cars arrive and leave; stock sales and trade-ins; market restocking; hotel reservations; mission cleanup and persistence')
 
--- One-button build across all seven kinds; blocked and wet sites cost nothing.
+-- Open-air construction still works; indoor buildings never charge for fake shells.
 unload();saved={balance=1000000,venues={},earned=0,spent=0,visits=0};run()
 local easy='اشتر وابن هنا تلقائياً | Auto build'
 local repair='بناء تلقائي للمشروع الحالي | Auto repair'
-pos={x=1000,y=0,z=0};blockedSite=true;press(bar,easy);assert(not saved.venues.bar and saved.balance==1000000,'blocked attempt never pays or saves')
-blockedSite=false;swimming=true;press(bar,easy);assert(saved.balance==1000000,'wet site rejected')
+local list={{beach,'beach',90000},{dealer,'dealer',160000},{market,'market',55000}}
+for _,v in ipairs({{club,'club'},{bar,'bar'},{disco,'disco'},{hotel,'hotel'}})do
+ pos={x=1000,y=0,z=0};local before=saved.balance
+ press(v[1],easy);assert(not saved.venues[v[2]] or not saved.venues[v[2]].owned,'enclosed site is not falsely purchased')
+ assert(saved.balance==before,'no false building charge')
+end
+pos={x=1000,y=0,z=0};blockedSite=true;press(beach,easy);assert(not saved.venues.beach and saved.balance==1000000,'blocked attempt never pays or saves')
+blockedSite=false;swimming=true;press(beach,easy);assert(saved.balance==1000000,'wet site rejected')
 swimming=false
-local list={{club,'club',180000},{bar,'bar',65000},{disco,'disco',140000},{beach,'beach',90000},{dealer,'dealer',160000},{market,'market',55000},{hotel,'hotel',125000}}
 for i,v in ipairs(list)do
  pos={x=i*1000,y=0,z=0};local before=saved.balance
  press(v[1],easy);local x=saved.venues[v[2]]
- assert(x and x.owned and x.enabled and x.siteReady and x.entry and x.exit and x.office,'auto build all '..v[2])
+ assert(x and x.owned and x.enabled and x.siteReady and x.entry and x.exit and x.office,'open-air auto build '..v[2])
  assert(saved.balance==before-v[3],'single charge '..v[2])
 end
 assert(saved.venues.dealer.intake and saved.venues.dealer.handoff and saved.venues.dealer.testDrive,'automatic dealer layout')
-assert(saved.venues.hotel.room,'automatic room entrance')
-local before=saved.balance;local old=copy(saved.venues.bar.spot);pos={x=99999,y=0,z=0};press(bar,repair)
-assert(saved.balance==before and saved.venues.bar.spot.x==old.x,'owned location unchanged, no second purchase')
-print('PASS: one-button construction for seven venues, no charge on rejected site, existing ownership retained.')
+local before=saved.balance;local old=copy(saved.venues.beach.spot);pos={x=99999,y=0,z=0};press(beach,repair)
+assert(saved.balance==before and saved.venues.beach.spot.x==old.x,'owned location unchanged, no second purchase')
+print('PASS: no new enclosed property built or charged from an open-air prop.')
 
 unload();saved={balance=1000000,venues={},earned=0,spent=0,visits=0};zeroDimensions=true;run()
+for _,n in ipairs({club,bar,disco,hotel})do press(n,easy);assert(saved.balance==1000000,'no fallback to gazebo when dimensions absent')end
 for i,v in ipairs(list)do
  pos={x=i*1000,y=0,z=0};local before=saved.balance
  press(v[1],easy);local x=saved.venues[v[2]]
- assert(x and x.owned and x.enabled and x.simpleGround,'zero dimensions live-placement fallback '..v[2])
+ assert(x and x.owned and x.enabled and x.simpleGround,'zero dimensions open-air fallback '..v[2])
  assert(saved.balance==before-v[3],'one charge after landed anchor')
 end
-local anchors=0;for _,l in ipairs(logs)do if l:find('IBRA LIVE BUILD anchor landed:',1,true)then anchors=anchors+1 end end;assert(anchors==7,'all 7 venues create physical anchors with zero dimensions')
-print('PASS: zero dimensions fallback builds seven actual mock entities before charge.')
+local anchors=0;for _,l in ipairs(logs)do if l:find('IBRA LIVE BUILD anchor landed:',1,true)then anchors=anchors+1 end end;assert(anchors==3,'only outdoor sites can create fallback anchors')
+print('PASS: zero dimensions cannot create fake enclosed building.')

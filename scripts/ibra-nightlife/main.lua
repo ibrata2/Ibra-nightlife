@@ -188,8 +188,14 @@ local function capture(v,key)
  clean(v.id); s[key]=pos;if key=='entry'or key=='spot'then s.siteReady=false;s.siteGround=nil;s.raisedPlan=nil;s.siteBaseZ=nil end;nearBy[v.id]=nil; save(); local visible=marker(v,true); refresh(); notify('تم حفظ موقع '..v.ar..(visible and (' — '..v.mapName..' على الخريطة') or ' — العلامة بانتظار تحميل الخريطة'))
 end
 local function ready(s) return s.entry and s.spot and dist(s.entry,s.spot)>=2 and dist(s.entry,s.spot)<=35 end
+local function needsBuilding(v) return v.id=='club' or v.id=='disco' or v.id=='bar' or v.id=='hotel' end
+local function buildingUnavailable(v)
+ vh.log('IBRA enclosed construction unavailable: '..v.id..'; no building collision/navigation verified')
+ notify('البناء المغلق غير جاهز: يحتاج جدران وسقف وأبواب حقيقية. ما انخصم أي مبلغ.')
+end
 local function buy(v)
  local s=state.venues[v.id]; if s.owned then return end
+ if needsBuilding(v) and s.siteMode then return buildingUnavailable(v)end
  if not ready(s) then return notify('حدد المدخل ومكان النشاط أولاً') end
  if s.siteMode and not s.siteReady and not (s.raised and s.raisedPlan) then if not validateSite or not validateSite(v,s)then return end end
  if state.balance<v.cost then return notify('رصيد المشروع غير كافي') end
@@ -246,6 +252,10 @@ refresh=function()
   local s=state.venues[v.id]; local page=pages[v.id];page:clear();page:info('Price: $'..v.cost..' | Hours '..s.open..':00–'..s.close..':00'..(s.open==s.close and ' (24h)' or ''))
   page:info('Owned: '..(s.owned and 'Yes' or 'No')..' | Revenue: $'..s.income..' | Visits '..s.visits)
   page:info('قف بوسط الأرض اليابسة')
+  if needsBuilding(v) then
+   page:info('البناء المغلق غير متاح حالياً؛ الموقع القديم ليس بناية مكتملة.')
+   page:info('الموقع الموجود خيار مستقل ولا ينشئ بناية جديدة.')
+  end
   if s.pendingBuild then
    page:info('انتظر فحص المنصة؛ ابتعد شوي عن مركزها')
    page:action('إلغاء البناء | Cancel',action(function()clean(v.id);s.pendingBuild=false;s.siteReady=false;s.raisedPlan=nil;save();refresh();notify('ألغي الفحص؛ ما انخصم مبلغ جديد')end))
@@ -813,6 +823,7 @@ end
 
 -- Automatic candidate selection; no purchase before selecting a valid plan.
 quickBuild=function(v)
+ if needsBuilding(v) then return buildingUnavailable(v)end
  local s=state.venues[v.id]
  if not safe()then return notify('البناء بالتجوال الحر، مو أثناء المهمة')end
  local here=position(me())

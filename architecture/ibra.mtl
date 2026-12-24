@@ -1,0 +1,53 @@
+newmtl concrete
+Kd 0.35 0.36 0.39
+Ka 0.12 0.12 0.12
+Ks 0.15 0.15 0.15
+Ns 24
+
+newmtl roof
+Kd 0.12 0.13 0.16
+Ka 0.12 0.12 0.12
+Ks 0.15 0.15 0.15
+Ns 24
+
+newmtl wall
+Kd 0.72 0.68 0.62
+Ka 0.12 0.12 0.12
+Ks 0.15 0.15 0.15
+Ns 24
+
+newmtl wood
+Kd 0.32 0.14 0.07
+Ka 0.12 0.12 0.12
+Ks 0.15 0.15 0.15
+Ns 24
+
+newmtl metal
+Kd 0.13 0.15 0.19
+Ka 0.12 0.12 0.12
+Ks 0.15 0.15 0.15
+Ns 24
+
+newmtl upholstery
+Kd 0.45 0.07 0.11
+Ka 0.12 0.12 0.12
+Ks 0.15 0.15 0.15
+Ns 24
+
+newmtl dance
+Kd 0.1 0.12 0.18
+Ka 0.12 0.12 0.12
+Ks 0.15 0.15 0.15
+Ns 24
+
+newmtl stage
+Kd 0.23 0.24 0.27
+Ka 0.12 0.12 0.12
+Ks 0.15 0.15 0.15
+Ns 24
+
+newmtl linen
+Kd 0.86 0.81 0.75
+Ka 0.12 0.12 0.12
+Ks 0.15 0.15 0.15
+Ns 24
