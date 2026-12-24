@@ -4,6 +4,7 @@ local edit = vh.page('Track editor | تصميم المسار')
 local scores = vh.page('Local leaderboard | لوحة النتائج المحلية')
 local loadedNav, nav = pcall(require, 'nav')
 local loadedNPC, npc = pcall(require, 'npc')
+local loadedArena, arena = pcall(require,'ibra_parkour_arena')
 local MAX_POINTS, MAX_TRACKS, RADIUS, HEIGHT = 20, 5, 2.0, 1.5
 local modes = {'Timed sprint / سباق زمني','Circuit (2 laps) / جولتان','Skills route / مسار مهارات'}
 local keys = {'sprint','circuit','skills'}
@@ -49,6 +50,7 @@ for i=1,MAX_TRACKS do
   end
  end
  if type(src.props)=='table'then for j=1,math.min(#src.props,8)do local a=src.props[j];local q=type(a)=='table'and point(a.at);if q and type(a.model)=='string'and (a.model=='prop_am_step_platform_01a'or a.model=='prop_am_trailer_stairs_01a'or a.model=='prop_am_roadcone_01a')then t.props[#t.props+1]={at=q,model=a.model,heading=number(a.heading,-10,10)or 0}end end end
+ if type(src.arena)=='table' and point(src.arena.anchor) then t.arena={anchor=point(src.arena.anchor)} end
  for _,k in ipairs(keys)do t.results[k]=cleanResults(type(src.results)=='table'and src.results[k])end
  data.tracks[i]=t
 end
@@ -83,9 +85,9 @@ local function routes(t,mode)
  return a
 end
 local state,marker,refresh
-local liveProps={};local autoTag='IBRA Parkour course';local autoBusy=false
+local liveProps={};local liveArenaSlot;local liveSurfaces={};local autoTag='IBRA Parkour course';local autoBusy=false
 local function clearProps()
- for _,o in ipairs(liveProps)do if vh.entity_owner and vh.entity_owner(o)==autoTag then pcall(vh.delete_entity,o)end end;liveProps={}
+ for _,o in ipairs(liveProps)do if vh.entity_owner and vh.entity_owner(o)==autoTag then pcall(vh.delete_entity,o)end end;liveProps={};liveArenaSlot=nil;liveSurfaces={}
 end
 local function ground(q)
  if not vh.buffer then return nil end
@@ -109,7 +111,22 @@ local function installProp(a,p)
  return o
 end
 local function restoreCourse()
- local t=track();if not t.props or #t.props==0 then return true end
+ local t=track()
+ if t.arena then
+  if liveArenaSlot==data.slot and #liveProps>0 then
+   local ok=true;for _,o in ipairs(liveProps)do if native('ENTITY::DOES_ENTITY_EXIST',o)~=true then ok=false end end
+   if ok then return true end
+  end
+  local p,at=player();if not loadedArena or not p or distance(at,t.arena.anchor)>70 then return false end
+  clearProps()
+  local result,why=arena.build(t.arena.anchor,p)
+  if not result then notify(why);return false end
+  liveProps=result.entities
+  if #result.points~=#t.points then clearProps();return false end
+  for i,q in ipairs(result.points)do if distance(q,t.points[i])>.75 then clearProps();return false end end
+  liveArenaSlot=data.slot;liveSurfaces=result.surfaces;return true
+ end
+ if not t.props or #t.props==0 then return true end
  if #liveProps==#t.props then
   local all=true;for _,o in ipairs(liveProps)do if native('ENTITY::DOES_ENTITY_EXIST',o)~=true then all=false end end
   if all then return true end
@@ -122,36 +139,23 @@ end
 local function autoBuild()
  if autoBusy or state then return notify('أوقف الجولة أولاً')end
  local p,at=player();if not p then return notify('وقف بأرض يابسة وعلى رجليك')end
- if not vh.find_model or not vh.spawn_object or not vh.entity_owner then return notify('المشغل ما يدعم تركيب العقبات')end
+ if not loadedArena then return notify('وحدة بناء الساحة غير متاحة')end
  local slot=data.slot;if #data.tracks[slot].points>0 then slot=nil;for i,t in ipairs(data.tracks)do if #t.points==0 then slot=i;break end end end
  if not slot then return notify('كل المسارات محفوظة؛ اختار خانة فارغة حتى ما نمسح نتائجك')end
  autoBusy=true
- local heading=native('ENTITY::GET_ENTITY_HEADING',p)or 0
- local directions={heading,heading+math.pi/2,heading-math.pi/2,heading+math.pi}
- local selected,records
- for _,h in ipairs(directions)do
-  local pts,props={},{}
-  local function offset(f,side)return ground({x=at.x+math.sin(h)*f+math.cos(h)*side,y=at.y+math.cos(h)*f-math.sin(h)*side,z=at.z})end
-  for _,f in ipairs({0,12,24,36})do local q=offset(f,0);if not q then break end;pts[#pts+1]={x=q.x,y=q.y,z=q.z+.9}end
-  if #pts==4 then
-   for i,f in ipairs({6,18,30})do
-    local q=offset(f,0);if not q then break end
-    props[#props+1]={at=q,model=i==2 and 'prop_am_trailer_stairs_01a'or'prop_am_step_platform_01a',heading=h}
-   end
-   if #props==3 then
-    local spawned={}
-    for _,a in ipairs(props)do local o=installProp(a,p);if not o then break end;spawned[#spawned+1]=o end
-    if #spawned==3 then selected=pts;records=props;clearProps();liveProps=spawned;break end
-    for _,o in ipairs(spawned)do if vh.entity_owner(o)==autoTag then pcall(vh.delete_entity,o)end end
-   end
-  end
- end
+ local headings={native('ENTITY::GET_ENTITY_HEADING',p)or 0}
+ local h=headings[1]
+ local anchor={x=at.x+math.sin(h)*25,y=at.y+math.cos(h)*25,z=at.z}
+ notify('جاري فحص أرضية وجدران وعقبات فعلية؛ لا تتحرك')
+ local result,why=arena.build(anchor,p)
  autoBusy=false
- if not selected then return notify('ما لكينا مساحة 36 متر خالية للعقبات؛ جرب مكان مفتوح')end
- local oldSlot=data.slot;local old=data.tracks[slot];data.slot=slot;data.mode=1;data.tracks[slot]={name='IBRA Auto Parkour '..slot,points=selected,props=records,results={sprint={},circuit={},skills={}}}
+ if not result then return notify(why or 'تعذر التحقق من الساحة')end
+ clearProps();liveProps=result.entities
+ local oldSlot=data.slot;local old=data.tracks[slot];data.slot=slot;data.mode=1;data.tracks[slot]={name='IBRA Enclosed Parkour '..slot,points=result.points,props={},arena={anchor=anchor},results={sprint={},circuit={},skills={}}}
  if not save()then clearProps();data.tracks[slot]=old;data.slot=oldSlot;return notify('ما تم حفظ الساحة')end
- refresh();notify('تم تركيب 3 عقبات فعلية و4 نقاط؛ اضغط ابدأ')
- if vh.log then vh.log('IBRA PARKOUR LIVE: 3 grounded obstacles installed')end
+ liveArenaSlot=slot;liveSurfaces=result.surfaces
+ refresh();notify('Physical floor, walls, 4 obstacles verified / تم فحص الأرضية والجدران و4 عقبات')
+ if vh.log then vh.log('IBRA PARKOUR LIVE: enclosure collision verified pieces='..#result.entities)end
 end
 
 local function unmark()if marker then pcall(vh.marker_remove,marker);marker=nil end end
@@ -198,11 +202,12 @@ local function createRival(s)
  s.rivalIndex=0;s.rivalStatus='Rival approaching start / المنافس يتجه للبداية'
 end
 local function start()
+ if autoBusy then return notify('انتظر انتهاء البناء / Construction in progress')end
  if state then return notify('Stop the current run first / أوقف الجولة الحالية أولاً')end
  local p,a=player();local t=track()
  if not p then return notify('Free roam on foot only / تجوال حر على الأقدام فقط')end
  if #t.points<3 then return notify('Add start, checkpoint and finish / حدد البداية ونقطة عبور والنهاية')end
- if t.props and #t.props>0 and not restoreCourse()then return notify('ما ظهرت العقبات المحفوظة؛ اقترب من الساحة وجرب')end
+ if (t.arena or (t.props and #t.props>0)) and not restoreCourse()then return notify('ما ظهرت العقبات المحفوظة؛ اقترب من الساحة وجرب')end
  if distance(a,t.points[1])>100 then return notify('Approach the track first / اقترب من المسار أولاً') end
  if data.mode==3 then
   local elevated=false
@@ -212,7 +217,7 @@ local function start()
  local s={t=t,mode=data.mode,path=routes(t,data.mode),index=1,player=p,phase='ready',last=a,lastTime=vh.game_time(),armed=vh.game_time(),rivalStatus='Solo / فردي'}
  state=s;emit('ibra:arena:active');mark(t.points[1])
  notify('Walk to the start marker / توجه إلى علامة البداية')
- if data.rival and data.mode~=3 then
+ if data.rival and data.mode~=3 and not t.arena then
   s.rivalWaiting=true;s.rivalStatus='Preparing optional rival / تجهيز المنافس الاختياري'
   vh.after(0,function()if state==s then local ok=pcall(createRival,s);if not ok and state==s then rivalFailure(s)end end end)
  end
@@ -246,6 +251,19 @@ local function tickRival(s,now)
  end
  if not tripTo(s,s.path[s.rivalIndex])then rivalFailure(s)end
 end
+local function checkpointReached(s,a,p)
+ local q=s.path[s.index]
+ if not near(a,q)then return false end
+ if s.t.arena then
+  for i,pt in ipairs(s.t.points)do
+   if pt==q and liveSurfaces[i]then
+    return math.abs(a.z-q.z)<=.6 and ((a.x-q.x)^2+(a.y-q.y)^2)<=1.2^2
+      and arena.onSurface(liveSurfaces[i],a,p)
+   end
+  end
+ end
+ return true
+end
 local function tick()
  local s=state;if not s then return end
  local p,a=player()
@@ -259,7 +277,7 @@ local function tick()
   s.phase='running';s.started=now;mark(s.path[1]);notify('Go! / انطلق!')
   if s.rivalReady then s.rivalStarted=now;s.rivalIndex=1;s.rivalStatus='Rival running / المنافس يركض';if not tripTo(s,s.path[1])then rivalFailure(s)end end
   refresh()
- elseif s.phase=='running'and near(a,s.path[s.index])then
+ elseif s.phase=='running'and checkpointReached(s,a,p)then
   s.index=s.index+1
   if s.index>#s.path then return finish(s,now)end
   mark(s.path[s.index]);notify(('Checkpoint / نقطة %d/%d'):format(s.index-1,#s.path));refresh()
@@ -268,7 +286,7 @@ local function tick()
 end
 local function capture()
  if state then return notify('Stop the run before editing / أوقف الجولة قبل التعديل')end
- local t=track();if t.props and #t.props>0 then return notify('اختر مسار فارغ للتعديل اليدوي؛ الساحة التلقائية محفوظة')end;local _,a=player()
+ local t=track();if t.arena or (t.props and #t.props>0) then return notify('اختر مسار فارغ للتعديل اليدوي؛ الساحة التلقائية محفوظة')end;local _,a=player()
  if not a then return notify('Stand on a dry route on foot / قف على طريق يابس مشياً')end
  if #t.points>=MAX_POINTS then return notify('Maximum 20 points / الحد 20 نقطة')end
  if #t.points>0 and distance(a,t.points[#t.points])<5 then return notify('Keep points at least 5m apart / اترك 5 أمتار بين النقاط')end
@@ -288,11 +306,11 @@ refresh=function()
  local choices={};for i,x in ipairs(data.tracks)do choices[i]=x.name end
  if not state then
   root:action('بناء ساحة باركور تلقائياً هنا | Auto build',requestAutoBuild)
-  root:choice('Select track / اختر المسار',choices,data.slot,function(i)clearProps();data.slot=i;save();refresh()end)
-  if t.props and #t.props>0 then root:action('إظهار العقبات | Restore course',function()vh.after(0,function()if restoreCourse()then notify('العقبات جاهزة')else notify('اقترب من الساحة أو اختار موقع ثاني')end end)end)end
+  root:choice('Select track / اختر المسار',choices,data.slot,function(i)if not autoBusy then clearProps();data.slot=i;save();refresh()end end)
+  if t.arena or (t.props and #t.props>0) then root:action('إظهار العقبات | Restore course',function()vh.after(0,function()if restoreCourse()then notify('العقبات جاهزة')else notify('اقترب من الساحة أو اختار موقع ثاني')end end)end)end
   root:choice('Mode / النمط',modes,data.mode,function(i)data.mode=i;save();refresh()end)
-  root:toggle('Optional NPC rival (sprint/circuit) / منافس اختياري',data.rival,function(on)data.rival=on;save()end)
-  root:action('Start / ابدأ',start)
+  if not t.arena then root:toggle('Optional NPC rival (sprint/circuit) / منافس اختياري',data.rival,function(on)data.rival=on;save()end) else root:info('Physical obstacle route is solo / مسار العقبات فردي') end
+  root:action('Start / ابدأ',function()if t.arena or #t.props>0 then vh.after(0,start)else start()end end)
   root:link('Track editor / تصميم المسار',edit)
  else
   root:info(state.phase=='ready'and 'Awaiting start / بانتظار البداية'or ('Checkpoint / نقطة %d/%d'):format(state.index,#state.path))
@@ -308,7 +326,7 @@ refresh=function()
  end)
  edit:action('Add current player position / أضف موقع اللاعب الحالي',capture)
  edit:action('Undo last point / حذف آخر نقطة',function()
-  if not state and #t.points>0 and #t.props==0 then table.remove(t.points);for _,k in ipairs(keys)do t.results[k]={}end;save();refresh()end
+  if not state and #t.points>0 and #t.props==0 and not t.arena then table.remove(t.points);for _,k in ipairs(keys)do t.results[k]={}end;save();refresh()end
  end)
  for i,q in ipairs(t.points)do
   edit:info(('%02d %s %.1f, %.1f, %.1f'):format(i,i==1 and 'START / بداية' or i==#t.points and 'FINISH / نهاية' or 'CP / نقطة',q.x,q.y,q.z))
