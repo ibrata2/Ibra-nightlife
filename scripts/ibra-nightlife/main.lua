@@ -36,7 +36,7 @@ for _,v in ipairs(venues) do
  if v.id=='dealer' and r.stock==nil then stock={banshee=2,comet=2,sultan=2,buffalo=2} end
  local seats={};if type(r.seats)=='table' then for i=1,8 do local z=r.seats[tostring(i)];if type(z)=='table' and vec(z.pos) then seats[tostring(i)]={pos=vec(z.pos),heading=tonumber(z.heading)or 0} end end end
  local slotList={};if type(r.parking)=='table' then for i=1,12 do local x=r.parking[tostring(i)];if type(x)=='table' and vec(x.pos) then slotList[tostring(i)]={pos=vec(x.pos),heading=tonumber(x.heading) or 0} end end end
- state.venues[v.id]={owned=r.owned==true,enabled=r.enabled==true,entry=vec(r.entry),spot=vec(r.spot),water=vec(r.water),room=vec(r.room),ticket=number(r.ticket,v.ticket,0,500),dress=number(r.dress,1,1,6),income=number(r.income,0,0,1000000000),visits=number(r.visits,0,0,1000000000),
+ state.venues[v.id]={owned=r.owned==true,enabled=r.enabled==true,entry=vec(r.entry),spot=vec(r.spot),water=vec(r.water),room=vec(r.room),exit=vec(r.exit),office=vec(r.office),lotEnd=vec(r.lotEnd),furnish=r.furnish~=false,staffEnabled=r.staffEnabled~=false,layoutSize=number(r.layoutSize,2,1,3),ticket=number(r.ticket,v.ticket,0,500),dress=number(r.dress,1,1,6),income=number(r.income,0,0,1000000000),visits=number(r.visits,0,0,1000000000),
   open=number(r.open,v.open,0,23),close=number(r.close,v.close,0,23),stock=stock,parking=slotList,seats=seats,sold=number(r.sold,0,0,1000000000),bought=number(r.bought,0,0,1000000000),bookings=number(r.bookings,0,0,1000000000),sales=number(r.sales,0,0,1000000000),refunds=number(r.refunds,0,0,1000000000),goods=number(r.goods,50,0,100000),expenses=number(r.expenses,0,0,1000000000),roomRate=number(r.roomRate,120,25,500)}
 end
 local function save() local ok,err=pcall(vh.store.set,'business_v1',state); if not ok then vh.log('IBRA storage error: '..tostring(err)); return false end; return true end
@@ -57,19 +57,27 @@ local function activeHours(v)
  if s.open<s.close then return h>=s.open and h<s.close end
  return h>=s.open or h<s.close
 end
-local guests,marks,nearBy={}, {}, {};local displays={};local serial=0;local fps=0;local frames=0;local sample;local ceiling=6;local lastAdapt=0;local busy=false; local suspended=false; local closing=false; local audioId; local lastSound=-100000
+local guests,marks,nearBy={}, {}, {};local displays={};local furniture={};local staff={};local autoSeats={};local reservedSpawn={};local serial=0;local fps=0;local frames=0;local sample;local ceiling=6;local lastAdapt=0;local busy=false; local suspended=false; local closing=false; local audioId; local lastSound=-100000
 local function sound(file,at)
  if not file or not state.voices or not vh.audio or not at or vh.game_time()-lastSound<6000 then return end
  if audioId and vh.audio.playing(audioId) then return end
  local ok,id=pcall(vh.audio.play_at,'voice/'..file..'.mp3',at,12,{volume=.7})
  if ok and id then audioId=id; lastSound=vh.game_time() end
 end
-local tag='IBRA NIGHTLIFE vehicles'
+local tag='IBRA NIGHTLIFE vehicles';local furnishingTag='IBRA NIGHTLIFE furnish'
 local function removeCar(car)
  if car and vh.entity_owner and vh.entity_owner(car)==tag then pcall(vh.delete_entity,car) end
 end
+local function removeFurnishing(o)
+ if o and vh.entity_owner and vh.entity_owner(o)==furnishingTag then pcall(vh.delete_entity,o)end
+end
+local function cleanLayout(id)
+ for k,o in pairs(furniture)do if not id or o.id==id then removeFurnishing(o.entity);furniture[k]=nil end end
+ for k,w in pairs(staff)do if not id or w.id==id then pcall(function()w.who:remove()end);staff[k]=nil end end
+ if id then autoSeats[id]=nil else autoSeats={} end
+end
 local function retire(g)
- if g.selectedRecord and g.selectedRecord.reserved==g then g.selectedRecord.reserved=nil end
+ if g.selectedRecord and g.selectedRecord.reserved==g then g.selectedRecord.reserved=nil;call('ENTITY::FREEZE_ENTITY_POSITION',g.selectedRecord.entity,true)end
  if g.seat then g.seat=nil end
  if g.trip then pcall(function() g.trip:stop()end) end
  if g.who then pcall(function()g.who:remove()end)end
@@ -78,6 +86,7 @@ end
 local function clean(id)
  for i=#guests,1,-1 do local g=guests[i];if not id or g.id==id then retire(g);table.remove(guests,i)end end
  if not id or id=='dealer' then for k,c in pairs(displays) do removeCar(c.entity);displays[k]=nil end end
+ cleanLayout(id)
  if audioId then pcall(vh.audio.stop,audioId); audioId=nil end
 end
 -- Map/minimap markers are game-owned IDs. Never report success until add returns an ID.
@@ -166,7 +175,7 @@ local function sell(v)
  salePending[v.id]=nil
  local before={};for k,val in pairs(s)do before[k]=val end
  local previousBalance,previousRefunds=state.balance,state.refunds
- s.owned=false;s.enabled=false;s.entry=nil;s.spot=nil;s.water=nil;s.room=nil;s.parking={};s.seats={}
+ s.owned=false;s.enabled=false;s.entry=nil;s.spot=nil;s.water=nil;s.room=nil;s.exit=nil;s.office=nil;s.lotEnd=nil;s.parking={};s.seats={}
  s.sales=s.sales+1;s.refunds=s.refunds+v.cost
  state.balance=state.balance+v.cost;state.refunds=state.refunds+v.cost
  if not save() then
@@ -197,6 +206,19 @@ refresh=function()
   page:action('Set entrance here / حدد المدخل',action(function() capture(v,'entry') end))
   page:action('Set customer area here / حدد مكان الزبائن',action(function() capture(v,'spot') end))
   if v.id=='beach' then page:action('Set water point (swim) / حدد نقطة السباحة',action(function() capture(v,'water') end)) end
+  page:action('Set exit here / حدد مخرج الزبائن',action(function()
+   if not safe() or not s.spot then return notify('حدد النشاط أولاً')end;local q=position(me())
+   if not q or dist(q,s.spot)>45 or dist(q,s.entry)<5 or call('ENTITY::IS_ENTITY_IN_WATER',me())~=false then return notify('اختر مخرجاً يابساً يبعد 5 أمتار عن المدخل')end
+   s.exit=q;save();refresh();notify('تم حفظ المخرج')
+  end))
+  page:action('Set office here / حدد مكان المكتب والاستقبال',action(function()
+   if not safe() or not s.spot then return notify('حدد النشاط أولاً')end;local q=position(me());if not q or dist(q,s.spot)>30 or call('ENTITY::IS_ENTITY_IN_WATER',me())~=false then return notify('اختر أرضاً يابسة قريبة من المشروع')end
+   cleanLayout(v.id);s.office=q;save();refresh();notify('تم حفظ مكان المكتب')
+  end))
+  page:toggle('Automatic furniture / تأثيث تلقائي',s.furnish,action(function(on)s.furnish=on;cleanLayout(v.id);save();refresh()end))
+  page:action('Rebuild layout / إعادة ترتيب المكان',action(function()clean(v.id);refresh();notify('سيُعاد ترتيب المشروع تدريجياً دون تغيير ملكيته أو رصيده')end))
+  page:toggle('Employees / الموظفون',s.staffEnabled,action(function(on)s.staffEnabled=on;cleanLayout(v.id);save();refresh()end))
+  page:choice('Space size / حجم المساحة',{'Compact / صغيرة','Normal / متوسطة','Wide / واسعة'},s.layoutSize,action(function(i)s.layoutSize=number(i,2,1,3);clean(v.id);save();refresh()end))
   page:choice('Opening hour / ساعة الفتح',clockChoices,s.open+1,action(function(i)s.open=number(i-1,s.open,0,23);save();refresh()end))
   page:choice('Closing hour / ساعة الإغلاق',clockChoices,s.close+1,action(function(i)s.close=number(i-1,s.close,0,23);save();refresh()end))
   if v.id=='bar' or v.id=='club' or v.id=='disco' then
@@ -209,13 +231,14 @@ refresh=function()
   end
   if v.id=='dealer' then
    page:info('Sold / مباعة: '..s.sold..' | Bought / مشتراة: '..s.bought)
-   page:info('صف عرض تلقائي حول خانة واحدة إذا كان المكان فارغاً / Auto row when space is clear')
+   page:info('صفوف عرض وممر مركزي / Organised parking rows and central lane')
+   page:action('Set end of display row / حدد نهاية صف السيارات',action(function()if not safe()or not s.spot then return end;local q=position(me());if not q or dist(q,s.spot)>45 or dist(q,s.spot)<6 or call('ENTITY::IS_ENTITY_IN_WATER',me())~=false then return notify('حدد نهاية صف خالية قريبة من المعرض')end;s.lotEnd=q;clean(v.id);save();refresh();notify('تم تحديد نهاية الصف')end))
    for _,k in ipairs({'banshee','comet','sultan','buffalo'})do page:info(k..' : '..(s.stock[k] or 0))end
    page:choice('Showroom space / خانة سيارة',parkChoices,parkingSlot,action(function(i)parkingSlot=number(i,1,1,12)end))
    page:action('Save display parking / حدد مكان عرض السيارة',action(function()
     if not safe() then return end;local q=position(me());if not q or not s.spot or dist(q,s.spot)>45 then return notify('حدد مكان عرض قريباً من المعرض') end
     if call('ENTITY::IS_ENTITY_IN_WATER',me())~=false then return notify('اختر مكاناً يابساً') end
-    for k,u in pairs(s.parking)do if k~=tostring(parkingSlot) and dist(q,u.pos)<5 then return notify('اترك 5 أمتار على الأقل بين السيارات')end end
+    for k,u in pairs(s.parking)do if k~=tostring(parkingSlot) and dist(q,u.pos)<6 then return notify('اترك 6 أمتار على الأقل بين السيارات')end end
     removeCar(displays[tostring(parkingSlot)] and displays[tostring(parkingSlot)].entity);displays[tostring(parkingSlot)]=nil;s.parking[tostring(parkingSlot)]={pos=q,heading=call('ENTITY::GET_ENTITY_HEADING',me()) or 0};save();refresh();notify('تم حفظ خانة عرض السيارة')
    end))
   elseif v.id=='market' then
@@ -287,23 +310,68 @@ end
 local function resolveCar(index)
  for i=0,#cars-1 do local name=cars[(index+i-1)%#cars+1];local model=availableCar(name);if model then return name,model end end
 end
+local function unit(s)
+ local dx,dy=s.spot.x-s.entry.x,s.spot.y-s.entry.y
+ local mag=math.sqrt(dx*dx+dy*dy)
+ if mag<0.01 then return 0,1 end;return dx/mag,dy/mag
+end
+local function shift(q,dx,dy,side,forward)
+ return {x=q.x+dx*forward-dy*side,y=q.y+dy*forward+dx*side,z=q.z}
+end
+local function exitPoint(s)
+ if s.exit then return s.exit end
+ local dx,dy=unit(s);return shift(s.spot,dx,dy,0,12)
+end
+local function departurePoint(s)
+ local dx,dy=unit(s);return shift(exitPoint(s),dx,dy,8,55)
+end
+local function entitySpacing(pos,distance)
+ for _,name in ipairs({tag,furnishingTag})do
+  if vh.entities_owned then
+   local ok,list=pcall(vh.entities_owned,name)
+   if ok and type(list)=='table'then for _,e in ipairs(list)do
+    if call('ENTITY::DOES_ENTITY_EXIST',e)==true then local q=position(e);if q and dist(q,pos)<distance then return false end end
+   end end
+  end
+ end
+ return true
+end
+local function clearGround(pos,r)
+ -- Test just above the surface, not the pavement itself. Refuse if the host cannot answer.
+ local probe={x=pos.x,y=pos.y,z=pos.z+1.35}
+ return call('MISC::IS_POSITION_OCCUPIED',probe,r,true,true,true,true,true,nil,false)==false
+end
 local function trySpawnCar(model,pos,heading,checkParking)
  if not model or not vh.spawn_vehicle or not vh.entity_owner then return nil end
- local here=position(me());if not here or dist(here,pos)<4 then return nil end
- if checkParking and call('MISC::IS_POSITION_OCCUPIED',pos,2.8,true,true,true,true,true,nil,false)~=false then return nil end
+ local here=position(me());if not here or dist(here,pos)<4 or not entitySpacing(pos,6.2)then return nil end
+ local close=call('VEHICLE::GET_CLOSEST_VEHICLE',pos,5.8,0,0)
+ if close and call('ENTITY::DOES_ENTITY_EXIST',close)==true then return nil end
+ if checkParking and not clearGround(pos,1.25)then return nil end
  local ok,c=pcall(vh.spawn_vehicle,model,pos,heading)
  if ok and c then if vh.entity_owner(c,tag)==true then return c end;pcall(vh.delete_entity,c)end
 end
 local function displayLocations(s)
  local locations={};local count=0;local base
  for i=1,12 do local k=tostring(i);local p=s.parking[k];if p then locations[k]=p;count=count+1;base=base or p end end
- -- A single user-picked parking anchor can form a short row; each additional space must be clear.
- if count==1 and base then
-  for i=1,3 do
-   local off=(i%2==1 and 1 or -1)*math.ceil(i/2)*6.5
-   local q={x=base.pos.x+math.cos(base.heading)*off,y=base.pos.y+math.sin(base.heading)*off,z=base.pos.z}
-   if dist(q,s.spot)<42 then locations['auto'..i]={pos=q,heading=base.heading,auto=true} end
+ local dx,dy=unit(s);local heading=base and base.heading or math.atan(dx,dy)
+ local function accept(slot,q,h)
+  if dist(q,s.entry)<5.5 or dist(q,exitPoint(s))<5.5 or dist(q,s.spot)>44 then return end
+  for _,p in pairs(locations)do if dist(q,p.pos)<6.5 then return end end
+  locations[slot]={pos=q,heading=h,auto=true}
+ end
+ -- Central lane follows the entrance to the venue. Two neat rows flank the lane.
+ local length=s.layoutSize==1 and 2 or s.layoutSize==3 and 4 or 3
+ for row=1,2 do
+  for i=1,length do
+   local lateral=(row==1 and -1 or 1)*8
+   local forward=(i-(length+1)/2)*8
+   local q=shift(s.spot,dx,dy,lateral,forward)
+   accept('row'..row..'_'..i,q,heading)
   end
+ end
+ if s.lotEnd and base then
+  local vx,vy=s.lotEnd.x-base.pos.x,s.lotEnd.y-base.pos.y;local mag=math.sqrt(vx*vx+vy*vy)
+  if mag>=7 then for i=1,math.min(6,math.floor(mag/7))do accept('marked'..i,{x=base.pos.x+vx*i*7/mag,y=base.pos.y+vy*i*7/mag,z=base.pos.z+(s.lotEnd.z-base.pos.z)*i*7/mag},base.heading)end end
  end
  return locations
 end
@@ -311,7 +379,7 @@ local function showStock(s,locations)
  local inventory={}
  for _,k in ipairs(cars)do if (s.stock[k] or 0)>0 and availableCar(k) then inventory[#inventory+1]=k end end
  if #inventory==0 then return end
- local slots={};for k in pairs(locations)do slots[#slots+1]=k end;table.sort(slots)
+ local slots={};for k in pairs(locations)do slots[#slots+1]=k end;table.sort(slots);local count=0;for _ in pairs(displays)do count=count+1 end;local max=s.layoutSize==1 and 4 or s.layoutSize==3 and 8 or 6;if count>=max then return end
  local displayed={};for _,c in pairs(displays)do displayed[c.name]=(displayed[c.name]or 0)+1 end
  for i,slot in ipairs(slots)do
   local loc=locations[slot]
@@ -320,7 +388,7 @@ local function showStock(s,locations)
    for j=0,#inventory-1 do local candidate=inventory[(i+j-1)%#inventory+1];if (displayed[candidate]or 0)<(s.stock[candidate]or 0) then name=candidate;break end end
    if name then
     local c=trySpawnCar(availableCar(name),loc.pos,loc.heading,loc.auto==true)
-    if c then displays[slot]={entity=c,name=name,slot=slot,pos=loc.pos,heading=loc.heading};vh.log('IBRA showroom display: '..slot..' '..name);return end
+    if c then call('ENTITY::FREEZE_ENTITY_POSITION',c,true);displays[slot]={entity=c,name=name,slot=slot,pos=loc.pos,heading=loc.heading};vh.log('IBRA showroom display: '..slot..' '..name);return end
    end
   end
  end
@@ -336,6 +404,87 @@ local function syncDisplay(s)
   else counts[r.name]=(counts[r.name]or 0)+1;if counts[r.name]>(s.stock[r.name]or 0) and not r.reserved then clearDisplay(slot) end end
  end
  showStock(s,positions)
+end
+-- Furniture and staff: SDK catalog names resolved in-game; never replace map assets.
+local decorationCatalog={
+ dealer={{'desk','prop_am_desk_office_01a',-4,2},{'chair','prop_am_chair_office_01a',-4,0},{'table','prop_am_table_coffee_modshop_01a',-3,4}},
+ market={{'counter','prop_am_counter_retail_06a',-4,2},{'shelf','mint_shelf_grocery_central_01a',4,2},{'fridge','prop_am_chiller_drinks_01a',4,-2}},
+ bar={{'counter','mint_bar_wood_01a',-4,2},{'stool1','prop_am_chair_stool_01a',-2.2,1.4,true},{'stool2','prop_am_chair_stool_01a',-2.2,3.2,true},{'table','prop_am_table_coffee_01a',3,3}},
+ club={{'desk','mint_reception_desk_03a',-4,2},{'counter','mint_bar_01a',4,2},{'stool1','prop_am_chair_stool_02a',2.2,2,true},{'table','prop_am_table_coffee_02a',-3,-3}},
+ disco={{'desk','prop_am_desk_office_01a',-4,2},{'counter','mint_bar_01a',4,2},{'stool1','prop_am_chair_stool_03a',2.2,2,true},{'table','prop_am_table_coffee_02a',-3,-3}},
+ beach={{'desk','prop_am_table_dining_01a',-4,2},{'deck1','prop_am_chair_deck_01a',4,1},{'deck2','prop_am_chair_deck_01a',4,3},{'ball','prop_am_beachball_01a',3,-4}},
+ hotel={{'desk','mint_reception_desk_01a',-4,2},{'chair','prop_am_chair_office_02a',-4,0},{'table','prop_am_table_coffee_01a',3,3},{'lounge','prop_am_chair_arm_01a',3,1}}
+}
+local employeeCatalog={
+ dealer={'s_m_x_aa_shopkeepercarsales_00','s_f_x_aa_shopkeepercarsales_00'},
+ market={'s_f_x_aa_shopkeeperbodega_00','s_m_x_aa_shopkeeperbodega_00'},
+ bar={'s_m_x_aa_bartenderdive_00','s_f_x_aa_bartenderdive_00'},
+ club={'s_f_x_aa_barstaffcasual_00','s_m_x_aa_bouncerlow_00'},
+ disco={'s_f_x_aa_barhipsterstaff_00','s_m_x_aa_bouncerlow_00'},
+ beach={'s_f_x_aa_restaurantstaffbeachclub_00','s_f_x_aa_djbeach_mixed_mixed_mid_00'},
+ hotel={'s_f_x_aa_hotelstafffrontdeskmid_00','s_f_x_aa_hotelstaffcasual_00'}
+}
+local function officePosition(s)
+ if s.office then return s.office end
+ local dx,dy=unit(s);return shift(s.spot,dx,dy,-4,2)
+end
+local propRetry={}
+local function furnishingPosition(s,a)
+ local dx,dy=unit(s);local scale=s.layoutSize==1 and .85 or s.layoutSize==3 and 1.35 or 1
+ if a[1]=='desk' or a[1]=='counter' and (s.office~=nil) then return officePosition(s)end
+ return shift(s.spot,dx,dy,a[3]*scale,a[4]*scale)
+end
+local function placeFurniture(v,s,a,now)
+ local key=v.id..':'..a[1]
+ if furniture[key] and call('ENTITY::DOES_ENTITY_EXIST',furniture[key].entity)==true then return false end
+ if propRetry[key] and now-propRetry[key]<20000 then return false end
+ propRetry[key]=now
+ if not vh.find_model or not vh.spawn_object or not vh.entity_owner then return false end
+ local model,kind=vh.find_model(a[2]);if not model or kind~='object' then return false end
+ local q=furnishingPosition(s,a);local here=position(me())
+ if not here or dist(here,q)<2.2 or dist(q,s.entry)<2.2 or dist(q,exitPoint(s))<2.2 or not entitySpacing(q,1.25)then return false end
+ -- An explicitly chosen office is a user-designated installation point; auto objects require free space.
+ if not (s.office and (a[1]=='desk' or a[1]=='counter')) and not clearGround(q,.6) then return false end
+ local ok,o=pcall(vh.spawn_object,model,q)
+ if not ok or not o then return false end
+ if vh.entity_owner(o,furnishingTag)~=true then pcall(vh.delete_entity,o);return false end
+ local dx,dy=unit(s);local heading=math.atan(dx,dy)
+ call('ENTITY::SET_ENTITY_HEADING',o,heading)
+ call('ENTITY::FREEZE_ENTITY_POSITION',o,true)
+ furniture[key]={id=v.id,entity=o,pos=q}
+ if a[5] then autoSeats[v.id]=autoSeats[v.id]or {};autoSeats[v.id][key]={pos=q,heading=heading,entity=o}end
+ vh.log('IBRA layout placed: '..v.id..' '..a[1]..' '..a[2]);return true
+end
+local function placeEmployee(v,s,i,now)
+ local key=v.id..':employee'..i;local r=staff[key]
+ if r and r.who:alive()then
+  if now-r.last>=16000 then
+   r.last=now;local nearest;local best=6
+   for _,g in ipairs(guests)do if g.id==v.id and g.who:alive() then local d=dist(r.who:pos(),g.who:pos());if d<best then nearest=g;best=d end end end
+   if nearest then call('TASK::TASK_TURN_PED_TO_FACE_ENTITY',r.who.ped,nearest.who.ped,3000,0.0,0.0,0.0)
+   else call('TASK::TASK_START_SCENARIO_IN_PLACE_HASH',r.who.ped,0x2380A8BF,-1,true,0,call('ENTITY::GET_ENTITY_HEADING',r.who.ped)or 0,false)end
+  end
+  return false
+ end
+ if propRetry[key] and now-propRetry[key]<20000 then return false end
+ propRetry[key]=now
+ local m=employeeCatalog[v.id][i];if not m then return false end
+ local dx,dy=unit(s);local q=shift(officePosition(s),dx,dy,i==1 and -1.5 or 2.4,-1.2)
+ local here=position(me());if not here or dist(here,q)<2 or not entitySpacing(q,1.2)then return false end
+ local who=npc.spawn(m,q,{side='neutral',name='IBRA Staff'})
+ if not who then return false end
+ staff[key]={id=v.id,who=who,last=now-16000};vh.log('IBRA employee spawned: '..v.id..' '..m);return true
+end
+local function layoutTick(nearby,enabled,now)
+ for k,r in pairs(furniture)do if not enabled[r.id]then removeFurnishing(r.entity);furniture[k]=nil;autoSeats[r.id]=nil end end
+ for k,r in pairs(staff)do if not enabled[r.id]then pcall(function()r.who:remove()end);staff[k]=nil end end
+ for _,q in ipairs(nearby)do
+  local v,s=q.v,q.s
+  if s.staffEnabled then
+   for i=1,(fps>=28 and 2 or 1)do if placeEmployee(v,s,i,now)then return end end
+  end
+  if s.furnish then for _,a in ipairs(decorationCatalog[v.id]or {})do if placeFurniture(v,s,a,now)then return end end end
+ end
 end
 local function voice(v,g,at) if oldVoices[v.id]then sound(v.id..g.voice,at)end end
 local function crowdBudget()
@@ -391,10 +540,10 @@ local function createGuest(v,s)
   -- Some customers arrive in their actual spawned cars, then leave it at the road and walk.
   local road
   if v.id=='dealer' and nav.road and serial%4~=0 then
-   local far={x=s.entry.x+35,y=s.entry.y+25,z=s.entry.z};road=nav.road(far,35)
+   local dx,dy=unit(s);local far=shift(s.entry,dx,dy,(serial%3-1)*12,-35-(serial%4)*8);road=nav.road(far,35)
    if road and road.pos and dist(road.pos,s.entry)>14 then
     local name,key=resolveCar(serial);g.model=name
-    g.car=trySpawnCar(key,road.pos,road.heading)
+    g.car=trySpawnCar(key,road.pos,road.heading,true)
     if g.car then at=road.pos end
    end
   end
@@ -455,18 +604,19 @@ local function charge(g,v,s)
 end
 local function startExit(g,s)
  if g.phase=='exit' or g.phase=='buyerdrive' then return end
- if g.selectedRecord and g.selectedRecord.reserved==g then g.selectedRecord.reserved=nil end
+ if g.selectedRecord and g.selectedRecord.reserved==g then g.selectedRecord.reserved=nil;call('ENTITY::FREEZE_ENTITY_POSITION',g.selectedRecord.entity,true)end
  g.phase='exit';g.exitAt=vh.game_time()
  g.who.on_arrive=function()g.done=true end
  g.who.on_give_up=function()g.done=true end
  if g.swimmer then g.who:leave()
- else call('TASK::CLEAR_PED_TASKS',g.who.ped,true,false);if not g.who:go(s.entry,{radius=2,height=2,timeout_ms=40000})then g.done=true end end
+ else call('TASK::CLEAR_PED_TASKS',g.who.ped,true,false);if not g.who:go(exitPoint(s),{radius=2,height=2,timeout_ms=40000})then g.done=true end end
 end
 local function roamActivity(g,v,s,now)
  g.activityRound=(g.activityRound or 0)+1;g.phase='activity_walk';g.seat=nil
  local target=around(s,g.serial+g.activityRound*13)
  if (v.id=='club' or v.id=='bar' or v.id=='disco') and g.activityRound%3==1 then
-  for _,seat in pairs(s.seats)do
+  local allSeats={};for _,seat in pairs(s.seats)do allSeats[#allSeats+1]=seat end;for _,seat in pairs(autoSeats[v.id]or {})do allSeats[#allSeats+1]=seat end
+  for _,seat in ipairs(allSeats)do
    local used=false;for _,other in ipairs(guests)do if other~=g and other.seat==seat then used=true;break end end
    if not used then g.seat=seat;target=seat.pos;break end
   end
@@ -529,12 +679,12 @@ local function finishPurchase(g,s,now)
  local r=g.selectedRecord
  if not carRecordLive(r,s) or r.reserved~=g then g.failed=true;return end
  if call('VEHICLE::GET_PED_IN_VEHICLE_SEAT',r.entity,-1)~=g.who.ped then
-  if now-g.inspectAt>24000 then r.reserved=nil;g.selectedRecord=nil;startExit(g,s)end
+  if now-g.inspectAt>24000 then r.reserved=nil;call('ENTITY::FREEZE_ENTITY_POSITION',r.entity,true);g.selectedRecord=nil;startExit(g,s)end
   return
  end
- local dest={x=s.entry.x+65,y=s.entry.y+35,z=s.entry.z}
+ local dest=departurePoint(s)
  local trip=nav.drive(g.who.ped,r.entity,dest,{radius=8,speed=9,timeout_ms=45000})
- if not trip then r.reserved=nil;g.selectedRecord=nil;call('TASK::TASK_LEAVE_ANY_VEHICLE',g.who.ped,0,0);g.failed=true;return end
+ if not trip then r.reserved=nil;call('ENTITY::FREEZE_ENTITY_POSITION',r.entity,true);g.selectedRecord=nil;call('TASK::TASK_LEAVE_ANY_VEHICLE',g.who.ped,0,0);g.failed=true;return end
  -- The customer is in the EXACT selected display vehicle and driving task accepted.
  local oldBalance,oldEarned,oldIncome,oldSold,oldStock,oldVisits,oldTotal=state.balance,state.earned,s.income,s.sold,s.stock[r.name],s.visits,state.visits
  state.balance=state.balance+6500;state.earned=state.earned+6500;s.income=s.income+6500;s.stock[r.name]=s.stock[r.name]-1;s.sold=s.sold+1;s.visits=s.visits+1;state.visits=state.visits+1
@@ -592,6 +742,7 @@ local function tick()
     elseif now-g.inspectAt>=8000 then
      if call('PED::IS_PED_USING_SCENARIO_HASH',g.who.ped,0xFED8352F)==true then vh.log('IBRA showroom payment animation confirmed') end
      call('TASK::CLEAR_PED_TASKS',g.who.ped,true,false)
+     call('ENTITY::FREEZE_ENTITY_POSITION',r.entity,false)
      call('TASK::TASK_ENTER_VEHICLE',g.who.ped,r.entity,20000,-1,1.0,1)
      g.phase='showroom_enter';g.inspectAt=now
     end
@@ -627,6 +778,7 @@ local function tick()
   end
  end
  if enabled.dealer then syncDisplay(state.venues.dealer)else for slot in pairs(displays)do clearDisplay(slot)end end
+ layoutTick(nearby,enabled,now)
  if #guests<crowdBudget() and #nearby>0 then
   -- Balance concurrent nearby venues rather than selecting a single closest one.
   table.sort(nearby,function(a,b)local ca,cb=counts[a.v.id]or 0,counts[b.v.id]or 0;if ca~=cb then return ca<cb end;return a.d<b.d end)
@@ -638,5 +790,9 @@ vh.on('mission_started',function()suspended=true;clean()end)
 vh.on('mission_ended',function()suspended=false end)
 vh.on('player_died',function()clean()end)
 vh.on_unload(function()closing=true;clean();for _,m in pairs(marks)do pcall(vh.marker_remove,m.id)end;save()end)
-vh.after(0,function()for _,v in ipairs(venues)do marker(v)end end)
-vh.log('IBRA Business 0.2.2 loaded (interactive venues + real showroom browsing); use ViceMenu > Lua mods')
+vh.after(0,function()
+ -- Clear only this mod's own stale entities from a previous reload; player vehicles protected by SDK.
+ if vh.entities_owned then for _,name in ipairs({tag,furnishingTag})do local ok,list=pcall(vh.entities_owned,name);if ok and type(list)=='table'then for _,e in ipairs(list)do if vh.entity_owner(e)==name then pcall(vh.delete_entity,e)end end end end end
+ for _,v in ipairs(venues)do marker(v)end
+end)
+vh.log('IBRA Business 0.2.3 loaded (safe vehicle spacing + furnishing + staff); use ViceMenu > Lua mods')

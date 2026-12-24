@@ -1,5 +1,5 @@
 -- Integration tests for independently simulated gameplay. No live game claims.
-local now=0; local hour=21;local pos={x=0,y=0,z=0};local saved={balance=1000000,venues={},earned=0,spent=0,visits=0,cap=3,voices=true};local scene='free';local swimming=false;local spawned={};local notices={};local timer;local events={};local unload;local pages={};local markers={};local markerCount=0;local rejectMarker=1;local logs={};local drinks,dances,browse,inspect,swims,drives,entered=0,0,0,0,0,0,0;local cars={};local frames;local entryAnimations=0;local conversations=0;local checkedCars={}
+local now=0; local hour=21;local pos={x=0,y=0,z=0};local saved={balance=1000000,venues={},earned=0,spent=0,visits=0,cap=3,voices=true};local scene='free';local swimming=false;local spawned={};local notices={};local timer;local events={};local unload;local pages={};local markers={};local markerCount=0;local rejectMarker=1;local logs={};local drinks,dances,browse,inspect,swims,drives,entered=0,0,0,0,0,0,0;local cars={};local objects={};local staffSpawned=0;local frames;local entryAnimations=0;local conversations=0;local checkedCars={}
 local function copy(x)if type(x)~='table'then return x end;local r={};for k,v in pairs(x)do r[k]=copy(v)end;return r end
 local function page(name)local p={items={}};function p:clear()self.items={}end;function p:info()end;function p:action(s,f)self.items[s]=f end;function p:toggle(s,b,f)self.items[s]=f end;function p:choice(s,o,i,f)self.items[s]=f end;function p:link()end;pages[name]=p;return p end
 vh={page=page,store={get=function(k,d)return copy(saved or d)end,set=function(k,v)saved=copy(v)end},
@@ -9,7 +9,7 @@ vh={page=page,store={get=function(k,d)return copy(saved or d)end,set=function(k,
  if n=='PLAYER::PLAYER_PED_ID'then return 'player'end
  if n=='ENTITY::DOES_ENTITY_EXIST'then return type(p)~='table'or not p.deleted end
  if n=='ENTITY::IS_ENTITY_DEAD'then return false end
- if n=='ENTITY::GET_ENTITY_COORDS'then return copy(pos)end
+ if n=='ENTITY::GET_ENTITY_COORDS'then return type(p)=='table'and p.where and copy(p.where)or copy(pos)end
  if n=='ENTITY::IS_ENTITY_IN_WATER'then return p=='player'and swimming or type(p)=='table'and p.wet==true end
  if n=='PED::IS_PED_SWIMMING'then return swimming end
  if n=='ENTITY::GET_ENTITY_HEADING'then return 0 end
@@ -21,6 +21,9 @@ vh={page=page,store={get=function(k,d)return copy(saved or d)end,set=function(k,
  if n=='TASK::TASK_TURN_PED_TO_FACE_ENTITY'then return end
  if n=='TASK::TASK_WANDER_AND_CONVERSE_WITH_PED'then conversations=conversations+1;return end
  if n=='MISC::IS_POSITION_OCCUPIED'then return false end
+ if n=='VEHICLE::GET_CLOSEST_VEHICLE'then for _,c in ipairs(cars)do if not c.deleted and c.where then local dx,dy,dz=c.where.x-p.x,c.where.y-p.y,c.where.z-p.z;if dx*dx+dy*dy+dz*dz<a[1]*a[1]then return c end end end;return nil end
+ if n=='ENTITY::FREEZE_ENTITY_POSITION'then p.frozen=a[1];return end
+ if n=='ENTITY::SET_ENTITY_HEADING'then return end
  if n=='TASK::TASK_ENTER_VEHICLE'then p.car=a[1];a[1].driver=p;entryAnimations=entryAnimations+1;return end
  if n=='VEHICLE::GET_PED_IN_VEHICLE_SEAT'then return p.driver end
  if n=='PED::SET_PED_INTO_VEHICLE'then p.car=a[1];a[1].driver=p;entered=entered+1;return end
@@ -36,15 +39,20 @@ vh={page=page,store={get=function(k,d)return copy(saved or d)end,set=function(k,
  marker_add=function(q)if rejectMarker>0 then rejectMarker=rejectMarker-1;return nil end;markerCount=markerCount+1;markers[markerCount]={pos=copy(q)};return markerCount end,
  marker_remove=function(i)markers[i]=nil;return true end,text_label=function()return true end,marker_name=function(i,n)markers[i].label=n;return true end,marker_colour=function(i,c)markers[i].colour=c;return true end,marker_scale=function()return true end,
  audio={play_at=function()return 1 end,playing=function()return false end,stop=function()return true end},
- find_model=function(n)return n,'vehicle'end,spawn_vehicle=function(n,q,h)local c={name=n,where=q};cars[#cars+1]=c;return c end,
+ find_model=function(n)return n,(n:match('^prop_')or n:match('^mint_'))and'object'or'vehicle'end,
+ spawn_vehicle=function(n,q,h)
+ for _,c in ipairs(cars)do if not c.deleted then local dx,dy,dz=c.where.x-q.x,c.where.y-q.y,c.where.z-q.z;assert(dx*dx+dy*dy+dz*dz>=6.1*6.1,'no stacked vehicles')end end
+ local c={name=n,where=copy(q)};cars[#cars+1]=c;return c end,
+ spawn_object=function(n,q)local c={name=n,where=copy(q)};objects[#objects+1]=c;return c end,
+ entities_owned=function(name)local r={};for _,list in ipairs({cars,objects})do for _,c in ipairs(list)do if not c.deleted and c.owner==name then r[#r+1]=c end end end;return r end,
  entity_owner=function(c,o)if o then c.owner=o;return true end;return c.owner end,
  delete_entity=function(c)c.deleted=true;return true end}
 package.preload.npc=function()return{spawn=function(m,at)
- local w={model=m,ped={wet=at.z<0},aliveFlag=true,where=copy(at)}
+ local w={model=m,ped={wet=at.z<0,where=copy(at)},aliveFlag=true,where=copy(at)};if m:match('^s_')then staffSpawned=staffSpawned+1 end
  spawned[#spawned+1]=w
  function w:alive()return self.aliveFlag end;function w:pos()return self.where end
  function w:remove()self.aliveFlag=false;return true end
- function w:go(p,opts)self.where=copy(p);if self.on_arrive then self.on_arrive(self)end;return true end
+ function w:go(p,opts)self.where=copy(p);self.ped.where=copy(p);if self.on_arrive then self.on_arrive(self)end;return true end
  function w:leave()self.aliveFlag=false;return true end
  return w end}end
 package.preload.nav=function()return {road=function(p)return{pos=copy(p),heading=0}end,drive=function(p,c,at,opts)drives=drives+1;c.where=copy(at);return {state=function()return 'arrived'end,stop=function()end}end}end
@@ -65,11 +73,11 @@ setup(beach,120);pos={x=132,y=0,z=-1};swimming=true;press(beach,'Set water point
 press(beach,'Opening hour / ساعة الفتح',1);press(beach,'Closing hour / ساعة الإغلاق',1);pos={x=130,y=0,z=0};tick(60);assert(swims>0 and saved.venues.beach.visits>0);press(beach,'Open / فتح المشروع',false)
 setup(dealer,200);press(dealer,'Opening hour / ساعة الفتح',1);press(dealer,'Closing hour / ساعة الإغلاق',1)
 pos={x=211,y=5,z=0};press(dealer,'Save display parking / حدد مكان عرض السيارة')
-pos={x=210,y=0,z=0};tick(100);assert(drives>0 and entered>0 and #cars>0 and inspect>0,'real vehicle arrival and inspecting task');assert(saved.venues.dealer.sold>0 and saved.venues.dealer.bought>0,'sales and trade-ins');assert(entryAnimations>0,'actual entry animation issued');local inspected,exact=0,0;for _,line in ipairs(logs)do if line:find('IBRA showroom inspected',1,true) then inspected=inspected+1 end;if line:find('same display vehicle',1,true) then exact=exact+1 end end;assert(inspected>=2 and exact==saved.venues.dealer.sold,'two or more inspections before exact displayed car sale');press(dealer,'Open / فتح المشروع',false)
+pos={x=210,y=0,z=0};tick(100);assert(drives>0 and entered>0 and #cars>0 and inspect>0,'real vehicle arrival and inspecting task');assert(saved.venues.dealer.sold>0 and saved.venues.dealer.bought>0,'sales and trade-ins');assert(#objects>0 and staffSpawned>0,'physical furniture and employees');assert(entryAnimations>0,'actual entry animation issued');local inspected,exact=0,0;for _,line in ipairs(logs)do if line:find('IBRA showroom inspected',1,true) then inspected=inspected+1 end;if line:find('same display vehicle',1,true) then exact=exact+1 end end;assert(inspected>=2 and exact==saved.venues.dealer.sold,'two or more inspections before exact displayed car sale');press(dealer,'Open / فتح المشروع',false)
 setup(market,400);pos={x=410,y=0,z=0};tick(70);assert(browse>0 and saved.venues.market.sold>0 and saved.venues.market.goods<50,'market sales');local g=saved.venues.market.goods;press(market,'Buy 50 products / اشتر 50 قطعة');assert(saved.venues.market.goods==g+50);press(market,'Open / فتح المشروع',false)
 setup(hotel,600);pos={x=613,y=0,z=0};press(hotel,'Set room entrance / حدد مدخل الغرف');pos={x=610,y=0,z=0};tick(55);assert(saved.venues.hotel.bookings>0,'room bookings');assert(saved.venues.hotel.room.x==613)
 local balance=saved.balance;scene='mission';events.mission_started();assert(alive()==0);tick(10);assert(saved.balance==balance);scene='free';events.mission_ended();tick(6);assert(alive()>0)
-unload();assert(alive()==0 and next(markers)==nil);for _,c in ipairs(cars)do assert(c.deleted,'only own cars cleaned')end
+unload();assert(alive()==0 and next(markers)==nil);for _,c in ipairs(cars)do assert(c.deleted,'only own cars cleaned')end;for _,o in ipairs(objects)do assert(o.deleted,'furniture cleanup')end
 run();assert(saved.balance>=0);assert(saved.venues.dealer.sold>0 and saved.venues.hotel.bookings>0 and saved.venues.club.open==8)
 -- Selling is deliberate: lock location until ownership is sold, full single refund, no history loss.
 pos={x=999,y=0,z=0};local oldEntry=saved.venues.club.entry.x;local oldVisits=saved.venues.club.visits
