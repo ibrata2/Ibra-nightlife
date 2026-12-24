@@ -1,0 +1,17 @@
+name: IBRA Business expansion review
+on:
+  push:
+    branches: ['review/business-expansion']
+  workflow_dispatch:
+jobs:
+  mock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y lua5.4
+      - run: lua5.4 tests/fake-game.lua && lua5.4 tests/fake-trainer.lua
+      - run: zip -q -r IBRA-Business-review.zip BUSINESS-EXPANSION.md TRAINER.md scripts/ibra-nightlife scripts/ibra-trainer -x '*/store.json' '*.log'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IBRA-Business-review
+          path: IBRA-Business-review.zip

@@ -1,15 +1,19 @@
 -- IBRA NIGHTLIFE - story-mode only; tested against an offline stand-in, not the live game.
 -- Uses public ViceHook 0.31.0 Lua API. Never replaces game files or writes game saves.
 local npc = require('npc')
+local nav = require('nav')
 local venues = {
  {id='club',name='Nightclub / الملهى',mapName='IBRA Nightclub',ar='الملهى الليلي',colour='purple',cost=180000,ticket=75,open=19,close=5},
  {id='bar',name='Bar / البار',mapName='IBRA Bar',ar='البار',colour='orange',cost=65000,ticket=28,open=12,close=3},
  {id='disco',name='Disco / الديسكو',mapName='IBRA Disco',ar='الديسكو',colour='pink',cost=140000,ticket=55,open=20,close=5},
  {id='beach',name='Private beach / الشاطئ',mapName='IBRA Beach',ar='الشاطئ الخاص',colour='light_blue',cost=90000,ticket=35,open=8,close=20},
+ {id='dealer',name='Car dealership / معرض السيارات',mapName='IBRA Auto',ar='معرض السيارات',colour='gold',cost=160000,ticket=0,open=8,close=19},
+ {id='market',name='Market / الماركت',mapName='IBRA Market',ar='الماركت',colour='green',cost=55000,ticket=0,open=7,close=23},
+ {id='hotel',name='Hotel / الفندق',mapName='IBRA Hotel',ar='الفندق',colour='white',cost=125000,ticket=120,open=0,close=0},
 }
 local byid={}; for _,v in ipairs(venues) do byid[v.id]=v end
 local raw=vh.store.get('business_v1',{})
-local state={balance=500000,venues={},earned=0,spent=0,visits=0,allDay=false,voices=true,cap=3}
+local state={balance=500000,venues={},earned=0,spent=0,visits=0,allDay=false,voices=true,crowdMode=1}
 local function number(v,default,lo,hi)
  if type(v)~='number' or v~=v then return default end
  return math.max(lo,math.min(hi,math.floor(v)))
@@ -22,12 +26,17 @@ end
 local function dist(a,b) if not a or not b then return math.huge end; return ((a.x-b.x)^2+(a.y-b.y)^2+(a.z-b.z)^2)^0.5 end
 if type(raw)=='table' then
  for _,k in ipairs({'balance','earned','spent','visits'}) do state[k]=number(raw[k],state[k],0,1000000000) end
- state.allDay=raw.allDay==true; state.voices=raw.voices~=false; state.cap=number(raw.cap,3,1,5)
+ state.allDay=raw.allDay==true; state.voices=raw.voices~=false; state.crowdMode=number(raw.crowdMode,1,1,3)
 end
 for _,v in ipairs(venues) do
  local r=type(raw)=='table' and type(raw.venues)=='table' and raw.venues[v.id] or nil
  if type(r)~='table' then r={} end
- state.venues[v.id]={owned=r.owned==true,enabled=r.enabled==true,entry=vec(r.entry),spot=vec(r.spot),water=vec(r.water),ticket=number(r.ticket,v.ticket,0,500),dress=number(r.dress,1,1,6),income=number(r.income,0,0,1000000000),visits=number(r.visits,0,0,1000000000)}
+ local stock={}
+ if type(r.stock)=='table' then for k,n in pairs(r.stock) do if type(k)=='string' and #k<=40 then stock[k]=number(n,0,0,100000) end end end
+ if v.id=='dealer' and r.stock==nil then stock={banshee=2,comet=2,sultan=2,buffalo=2} end
+ local slotList={};if type(r.parking)=='table' then for i=1,12 do local x=r.parking[tostring(i)];if type(x)=='table' and vec(x.pos) then slotList[tostring(i)]={pos=vec(x.pos),heading=tonumber(x.heading) or 0} end end end
+ state.venues[v.id]={owned=r.owned==true,enabled=r.enabled==true,entry=vec(r.entry),spot=vec(r.spot),water=vec(r.water),room=vec(r.room),ticket=number(r.ticket,v.ticket,0,500),dress=number(r.dress,1,1,6),income=number(r.income,0,0,1000000000),visits=number(r.visits,0,0,1000000000),
+  open=number(r.open,v.open,0,23),close=number(r.close,v.close,0,23),stock=stock,parking=slotList,sold=number(r.sold,0,0,1000000000),bought=number(r.bought,0,0,1000000000),bookings=number(r.bookings,0,0,1000000000),goods=number(r.goods,50,0,100000),expenses=number(r.expenses,0,0,1000000000),roomRate=number(r.roomRate,120,25,500)}
 end
 local function save() local ok,err=pcall(vh.store.set,'business_v1',state); if not ok then vh.log('IBRA storage error: '..tostring(err)); return false end; return true end
 local function notify(s) pcall(vh.notify,s) end
@@ -35,25 +44,37 @@ local function call(n,...) local ok,v=pcall(vh.native,n,...); if ok then return 
 local function me() return call('PLAYER::PLAYER_PED_ID') end
 local function position(ped) return ped and vec(call('ENTITY::GET_ENTITY_COORDS',ped,true)) or nil end
 local function safe()
+ if call('PLAYER::IS_PLAYER_ONLINE')~=false then return false end
  local p=me(); if not p or call('ENTITY::DOES_ENTITY_EXIST',p)~=true or call('ENTITY::IS_ENTITY_DEAD',p)~=false then return false end
  local flow=vh.flow_state(); if not flow or flow.busy==true or flow.ticking==false then return false end
  return true
 end
 local function activeHours(v)
  if state.allDay then return true end
- local h=call('CLOCK::GET_CLOCK_HOURS'); if type(h)~='number' then return false end
- if v.open<v.close then return h>=v.open and h<v.close end
- return h>=v.open or h<v.close
+ local s=state.venues[v.id];local h=call('CLOCK::GET_CLOCK_HOURS'); if type(h)~='number' then return false end
+ if s.open==s.close then return true end
+ if s.open<s.close then return h>=s.open and h<s.close end
+ return h>=s.open or h<s.close
 end
-local guests,marks,nearBy={}, {}, {}; local busy=false; local suspended=false; local closing=false; local audioId; local lastSound=-100000
+local guests,marks,nearBy={}, {}, {};local displays={};local serial=0;local fps=0;local frames=0;local sample;local ceiling=6;local lastAdapt=0;local busy=false; local suspended=false; local closing=false; local audioId; local lastSound=-100000
 local function sound(file,at)
- if not state.voices or not vh.audio or not at or vh.game_time()-lastSound<6000 then return end
+ if not file or not state.voices or not vh.audio or not at or vh.game_time()-lastSound<6000 then return end
  if audioId and vh.audio.playing(audioId) then return end
  local ok,id=pcall(vh.audio.play_at,'voice/'..file..'.mp3',at,12,{volume=.7})
  if ok and id then audioId=id; lastSound=vh.game_time() end
 end
-local function clean()
- for _,g in ipairs(guests) do pcall(function() g.who:remove() end) end; guests={}
+local tag='IBRA NIGHTLIFE vehicles'
+local function removeCar(car)
+ if car and vh.entity_owner and vh.entity_owner(car)==tag then pcall(vh.delete_entity,car) end
+end
+local function retire(g)
+ if g.trip then pcall(function() g.trip:stop()end) end
+ if g.who then pcall(function()g.who:remove()end)end
+ removeCar(g.car);removeCar(g.purchasedCar)
+end
+local function clean(id)
+ for i=#guests,1,-1 do local g=guests[i];if not id or g.id==id then retire(g);table.remove(guests,i)end end
+ if not id or id=='dealer' then for k,c in pairs(displays) do removeCar(c.entity);displays[k]=nil end end
  if audioId then pcall(vh.audio.stop,audioId); audioId=nil end
 end
 -- Map/minimap markers are game-owned IDs. Never report success until add returns an ID.
@@ -105,6 +126,9 @@ local root=vh.page('IBRA NIGHTLIFE | مشاريع إبرا')
 if vh.on then vh.on('ibra:nightlife:open',function()root:open()end)end
 local pages={}; for _,v in ipairs(venues) do pages[v.id]=vh.page(v.name) end
 local settings=vh.page('Settings / الإعدادات')
+local parkingSlot=1
+local clockChoices={};for h=0,23 do clockChoices[#clockChoices+1]=string.format('%02d:00',h) end
+local parkChoices={};for i=1,12 do parkChoices[i]=tostring(i)end
 local refresh
 local function action(fn) return function(...) local ok,err=pcall(fn,...); if not ok then vh.log('IBRA action: '..tostring(err)); notify('IBRA: action failed; check log') end end end
 local function capture(v,key)
@@ -116,7 +140,7 @@ local function capture(v,key)
  if key=='spot' and s.entry and (dist(pos,s.entry)<2 or dist(pos,s.entry)>35) then return notify('النشاط على بعد 2–35 متر من المدخل') end
  if key=='entry' and s.spot and (dist(pos,s.spot)<2 or dist(pos,s.spot)>35) then return notify('المدخل على بعد 2–35 متر من النشاط') end
  if key=='water' and (not s.spot or dist(pos,s.spot)>20) then return notify('نقطة سباحة ضمن 20 متر من الشاطئ') end
- clean(); s[key]=pos; nearBy[v.id]=nil; save(); local visible=marker(v,true); refresh(); notify('تم حفظ موقع '..v.ar..(visible and (' — '..v.mapName..' على الخريطة') or ' — العلامة بانتظار تحميل الخريطة'))
+ clean(v.id); s[key]=pos; nearBy[v.id]=nil; save(); local visible=marker(v,true); refresh(); notify('تم حفظ موقع '..v.ar..(visible and (' — '..v.mapName..' على الخريطة') or ' — العلامة بانتظار تحميل الخريطة'))
 end
 local function ready(s) return s.entry and s.spot and dist(s.entry,s.spot)>=2 and dist(s.entry,s.spot)<=35 end
 local function buy(v)
@@ -127,7 +151,7 @@ local function buy(v)
 end
 local function setOpen(v,on)
  local s=state.venues[v.id]; if on and (not s.owned or not ready(s)) then notify('Buy and configure first'); refresh();return end
- s.enabled=on; if not on then clean() end;save();refresh();notify(on and 'Open / مفتوح خلال الدوام' or 'Closed / مغلق')
+ s.enabled=on; if not on then clean(v.id) end;save();refresh();notify(on and 'Open / مفتوح خلال الدوام' or 'Closed / مغلق')
 end
 refresh=function()
  root:clear(); root:info('Business account / رصيد المشروع: $'..state.balance);root:info('Revenue $'..state.earned..' | Guests '..state.visits)
@@ -137,23 +161,44 @@ refresh=function()
  root:action('Refresh / تحديث',action(refresh))
  root:action('Close all venues / إغلاق الكل',action(function() for _,s in pairs(state.venues) do s.enabled=false end; clean();save();refresh() end))
  for _,v in ipairs(venues) do
-  local s=state.venues[v.id]; local page=pages[v.id];page:clear();page:info('Price: $'..v.cost..' | Hours '..v.open..':00–'..v.close..':00')
+  local s=state.venues[v.id]; local page=pages[v.id];page:clear();page:info('Price: $'..v.cost..' | Hours '..s.open..':00–'..s.close..':00'..(s.open==s.close and ' (24h)' or ''))
   page:info('Owned: '..(s.owned and 'Yes' or 'No')..' | Revenue: $'..s.income..' | Visits '..s.visits)
   page:info('Entrance '..(s.entry and 'saved' or 'not set')..' | Venue '..(s.spot and 'saved' or 'not set'))
   page:action('Set entrance here / حدد المدخل',action(function() capture(v,'entry') end))
   page:action('Set customer area here / حدد مكان الزبائن',action(function() capture(v,'spot') end))
   if v.id=='beach' then page:action('Set water point (swim) / حدد نقطة السباحة',action(function() capture(v,'water') end)) end
+  page:choice('Opening hour / ساعة الفتح',clockChoices,s.open+1,action(function(i)s.open=number(i-1,s.open,0,23);save();refresh()end))
+  page:choice('Closing hour / ساعة الإغلاق',clockChoices,s.close+1,action(function(i)s.close=number(i-1,s.close,0,23);save();refresh()end))
+  if v.id=='dealer' then
+   page:info('Sold / مباعة: '..s.sold..' | Bought / مشتراة: '..s.bought)
+   for _,k in ipairs({'banshee','comet','sultan','buffalo'})do page:info(k..' : '..(s.stock[k] or 0))end
+   page:choice('Showroom space / خانة سيارة',parkChoices,parkingSlot,action(function(i)parkingSlot=number(i,1,1,12)end))
+   page:action('Save display parking / حدد مكان عرض السيارة',action(function()
+    if not safe() then return end;local q=position(me());if not q or not s.spot or dist(q,s.spot)>45 then return notify('حدد مكان عرض قريباً من المعرض') end
+    if call('ENTITY::IS_ENTITY_IN_WATER',me())~=false then return notify('اختر مكاناً يابساً') end
+    for k,u in pairs(s.parking)do if k~=tostring(parkingSlot) and dist(q,u.pos)<5 then return notify('اترك 5 أمتار على الأقل بين السيارات')end end
+    removeCar(displays[tostring(parkingSlot)] and displays[tostring(parkingSlot)].entity);displays[tostring(parkingSlot)]=nil;s.parking[tostring(parkingSlot)]={pos=q,heading=call('ENTITY::GET_ENTITY_HEADING',me()) or 0};save();refresh();notify('تم حفظ خانة عرض السيارة')
+   end))
+  elseif v.id=='market' then
+   page:info('Stock / البضاعة: '..s.goods..' | Sold / المبيعات: '..s.sold)
+   page:action('Buy 50 products / اشتر 50 قطعة',action(function()if not s.owned then return notify('اشتر المشروع أولاً')end;if state.balance<250 then return notify('رصيد غير كافي')end;state.balance=state.balance-250;state.spent=state.spent+250;s.expenses=s.expenses+250;s.goods=math.min(100000,s.goods+50);save();refresh()end))
+  elseif v.id=='hotel' then
+   page:info('Bookings / الحجوزات: '..s.bookings)
+   page:action('Set room entrance / حدد مدخل الغرف',action(function()if not safe()then return end;local q=position(me());if not q or not s.spot or dist(q,s.spot)>35 or call('ENTITY::IS_ENTITY_IN_WATER',me())~=false then return notify('حدد مدخل غرف قريباً على أرض يابسة')end;s.room=q;save();refresh()end))
+   page:choice('Room price / سعر حجز الغرفة',{'$50','$80','$120','$150','$200','$300'},({[50]=1,[80]=2,[120]=3,[150]=4,[200]=5,[300]=6})[s.roomRate] or 3,action(function(i)s.roomRate=({50,80,120,150,200,300})[i] or 120;save();refresh()end))
+  end
   page:action('Buy / شراء',action(function() buy(v) end))
   page:toggle('Open / فتح المشروع',s.enabled,action(function(on) setOpen(v,on) end))
-  page:choice('Admission / سعر الدخول',{'Free','$25','$50','$75','$100','$150'},({[0]=1,[25]=2,[50]=3,[75]=4,[100]=5,[150]=6})[s.ticket] or 3,action(function(i) s.ticket=({0,25,50,75,100,150})[i] or v.ticket;save();refresh() end))
-  page:choice('Dress code / ملابس الزبائن',{'Auto','Casual / عادي','Formal / رسمي','Nightlife / سهر','Swimwear / مايوه','Naturist / بالغين فقط'},s.dress,action(function(i) s.dress=number(i,1,1,6);clean();save();refresh() end))
+  if v.id~='dealer' and v.id~='market' and v.id~='hotel' then page:choice('Admission / سعر الدخول',{'Free','$25','$50','$75','$100','$150'},({[0]=1,[25]=2,[50]=3,[75]=4,[100]=5,[150]=6})[s.ticket] or 3,action(function(i) s.ticket=({0,25,50,75,100,150})[i] or v.ticket;save();refresh() end)) end
+  page:choice('Dress code / ملابس الزبائن',{'Auto','Casual / عادي','Formal / رسمي','Nightlife / سهر','Swimwear / مايوه','Naturist / بالغين فقط'},s.dress,action(function(i) s.dress=number(i,1,1,6);clean(v.id);save();refresh() end))
   local point=s.spot or s.entry; if point then page:info(string.format('الموقع / Location: %.0f, %.0f, %.0f',point.x,point.y,point.z)) end
   page:action('Show on map / على الخريطة',action(function() showMarker(v) end))
  end
  settings:clear();settings:toggle('Open all hours / يعمل 24 ساعة',state.allDay,action(function(on) state.allDay=on;save();refresh() end))
  settings:toggle('Iraqi voices / الأصوات العراقية',state.voices,action(function(on) state.voices=on;if not on and audioId then pcall(vh.audio.stop,audioId);audioId=nil end;save();refresh() end))
- settings:choice('Max guests / الحد الأقصى للزبائن',{'1','2','3','4','5'},state.cap,action(function(i) state.cap=i;clean();save();refresh() end))
- settings:info('Default: 3 NPCs; suitable for testing on 4 GB VRAM')
+ settings:choice('Crowd load / كثافة الزبائن',{'Adaptive / تلقائي','Performance / خفيف','Busy / مزدحم'},state.crowdMode,action(function(i)state.crowdMode=number(i,1,1,3);save();refresh()end))
+ settings:info('Continuous admissions / الزيارات مستمرة بلا حد إجمالي')
+ settings:info('Visible crowd grows and shrinks with performance / العدد المرئي حسب الأداء')
 end
 refresh()
 local models={
@@ -168,56 +213,271 @@ local dressModels={
  [3]={'a_m_m_aa_corporate_formal_mixed_high_00','a_f_m_aa_corporate_formal_mixed_high_00'},
  [4]={'a_m_y_aa_localnightlife_casual_mixed_mid_00','a_f_y_aa_localnightlife_casual_mixed_mid_00'},
  [5]={'a_m_y_aa_touristhipster_swim_mixed_mid_00','a_f_y_aa_touristhipster_swim_mixed_mid_00'},
- -- Existing middle-aged adult naturist models from ViceHook's catalog; opt-in only.
  [6]={'a_m_m_aa_nudist_nude_mixed_mid_00','a_f_m_aa_nudist_nude_mixed_mid_00'},
 }
-local serial=0
-local danceDict='ambient@scenarios@lean@bar@front@dance@rock@med@female_a@average@base'
-local function addGuest(v,s)
- if busy or closing or #guests>=state.cap then return end;busy=true
- local ok,err=pcall(function()
-  local swimmer=v.id=='beach' and s.water and (#guests%3==2) and dist(s.water,s.spot)<=20
-  local at=swimmer and s.water or s.entry
-  serial=serial+1; local ix=serial%2+1; local pool=dressModels[s.dress] or models[swimmer and 'swim' or v.id]; local model=pool[ix]; if swimmer and s.dress~=6 then model=models.swim[ix] end; local female=model:sub(3,3)=='f'; local voice=((v.id=='beach' or v.id=='disco') and (female and 1 or 2)) or (female and 2 or 1); local who,why=npc.spawn(model,at,{side='neutral',name='IBRA Guest'})
-  if not who then vh.log('IBRA spawn failed: '..tostring(why));return end
-  if closing or suspended or not safe() or not s.enabled then who:remove();return end
-  local g={who=who,id=v.id,born=vh.game_time(),arrived=nil,swimmer=swimmer,paid=false,voice=voice,female=female};guests[#guests+1]=g
-  if swimmer then
-   if call('ENTITY::IS_ENTITY_IN_WATER',who.ped)==true then call('TASK::TASK_WANDER_SWIM',who.ped,8.0);g.arrived=vh.game_time();sound(v.id..g.voice,at)
-   else who:remove();table.remove(guests);return end
-  else
-   who.on_arrive=function(w) if closing or suspended then return end;g.arrived=vh.game_time();sound(v.id..g.voice,w:pos());if v.id=='disco' or v.id=='club' then g.dance=true end end
-   who.on_give_up=function() g.failed=true end
-   local accepted=who:go(s.spot,{radius=2.0,height=2.0,timeout_ms=25000}); if not accepted then g.failed=true end
+-- Public SDK scenario IDs: ViceHook v0.31.0 menu/scenariolist.h.
+-- No new game assets; use existing scenery and model names resolved at runtime.
+local scenarios={
+ club={0x6BDDE801,0x68AA60CB,0x2D4B22B4},
+ bar={0x68AA60CB,0xF65E45FB,0x0B063999},
+ disco={0x7785B0CE,0xB99AA242,0xA9227024},
+ beach={0xA98783F1,0x68AA60CB,0xC6315488},
+ dealer={0xA1784D18,0x1B0344F7,0xA98783F1},
+ market={0xD09D982D,0x7D7D1A98,0x254CE80A},
+ hotel={0xC6315488,0xA98783F1,0xFED8352F}
+}
+local general=models.bar
+models.dealer=general;models.market=general;models.hotel=general
+local oldVoices={club=true,bar=true,disco=true,beach=true}
+local cars={'banshee','comet','sultan','buffalo','dominator','gauntlet','baller','fugitive'}
+local function availableCar(name)
+ if not vh.find_model then return nil end
+ local ok,key,kind=pcall(vh.find_model,name);if ok and key and kind=='vehicle'then return key end
+end
+local function resolveCar(index)
+ for i=0,#cars-1 do local name=cars[(index+i-1)%#cars+1];local model=availableCar(name);if model then return name,model end end
+end
+local function trySpawnCar(model,pos,heading)
+ if not model or not vh.spawn_vehicle or not vh.entity_owner then return nil end
+ local here=position(me());if not here or dist(here,pos)<4 then return nil end
+ local ok,c=pcall(vh.spawn_vehicle,model,pos,heading)
+ if ok and c then if vh.entity_owner(c,tag)==true then return c end;pcall(vh.delete_entity,c)end
+end
+local function showStock(s)
+ -- Only player-designated parking spaces, only when near the showroom.
+ local inventory={}
+ for _,k in ipairs(cars)do if (s.stock[k] or 0)>0 and availableCar(k) then inventory[#inventory+1]=k end end
+ if #inventory==0 then return end
+ for i=1,12 do
+  local slot=tostring(i);local loc=s.parking[slot]
+  if loc and not displays[slot] then
+   local name=inventory[(i-1)%#inventory+1];local count=0;for _,c in pairs(displays)do if c.name==name then count=count+1 end end
+   if count<(s.stock[name]or 0) then
+    local c=trySpawnCar(availableCar(name),loc.pos,loc.heading)
+    if c then displays[slot]={entity=c,name=name};return end
+   end
   end
- end);busy=false;if not ok then vh.log('IBRA guest error: '..tostring(err)) end
+ end
+end
+-- display records are owned by this mod, never delete regular traffic.
+local function clearDisplay(slot)
+ local record=displays[slot];if record then removeCar(record.entity);displays[slot]=nil end
+end
+local function syncDisplay(s)
+ local counts={}
+ for i=1,12 do
+  local slot=tostring(i);local r=displays[slot]
+  if r and call('ENTITY::DOES_ENTITY_EXIST',r.entity)~=true then displays[slot]=nil;r=nil end
+  if r then counts[r.name]=(counts[r.name] or 0)+1;if counts[r.name]>(s.stock[r.name]or 0) or not s.parking[slot] then clearDisplay(slot)end end
+ end
+ showStock(s)
+end
+local function voice(v,g,at) if oldVoices[v.id]then sound(v.id..g.voice,at)end end
+local function crowdBudget()
+ if state.crowdMode==2 then return math.min(ceiling,8) end
+ if state.crowdMode==3 then return math.min(ceiling+4,28) end
+ return ceiling
+end
+-- Unlimited lifetime admissions. Physical population is a changing budget, not a fixed count.
+if vh.on_frame and vh.ticks then
+ vh.on_frame(function()
+  local t=vh.ticks()
+  if not sample then sample=t end;frames=frames+1
+  if t-sample>=2000 then
+   fps=frames*1000/math.max(1,t-sample);sample=t;frames=0
+   if t-lastAdapt>=8000 then
+    if fps>=29 then ceiling=math.min(24,ceiling+2)
+    elseif fps<18 then ceiling=math.max(4,ceiling-2)
+    elseif fps<23 then ceiling=math.max(4,ceiling-1) end
+    lastAdapt=t
+   end
+  end
+ end)
+end
+local function around(s,index)
+ -- Different points, not everyone standing on exactly the same spot.
+ local a=(index*2.3999632297)%(2*math.pi);local r=1.4+(index%4)*1.0
+ local p={x=s.spot.x+math.cos(a)*r,y=s.spot.y+math.sin(a)*r,z=s.spot.z}
+ -- User has marked the activity area; small radius keeps people inside it.
+ return p
+end
+local function walkInto(g,v,s)
+ g.phase='walk';g.target=around(s,g.serial)
+ local function arrive(w)
+  if closing or suspended or g.phase~='walk' then return end
+  g.phase='activity';g.arrived=vh.game_time();g.activityAt=0;voice(v,g,w:pos())
+ end
+ g.who.on_arrive=arrive
+ g.who.on_give_up=function()g.failed=true end
+ if not g.who:go(g.target,{radius=1.5,height=2,timeout_ms=35000}) then g.failed=true end
+end
+local function createGuest(v,s)
+ if busy or closing or #guests>=crowdBudget() then return end
+ busy=true
+ local g
+ local ok,err=pcall(function()
+  serial=serial+1
+  local swimmer=v.id=='beach' and s.water and serial%3==0 and dist(s.water,s.spot)<=20
+  local at=swimmer and s.water or s.entry
+  local ix=serial%2+1;local pool=dressModels[s.dress] or models[swimmer and 'swim' or v.id]
+  local model=pool[ix];if swimmer and s.dress~=6 then model=models.swim[ix]end
+  local female=model:sub(3,3)=='f';local voiceId=((v.id=='beach'or v.id=='disco')and(female and 1 or 2))or(female and 2 or 1)
+  g={id=v.id,serial=serial,born=vh.game_time(),swimmer=swimmer,paid=false,voice=voiceId,female=female,role=serial%2==0 and 'buyer' or 'seller',phase='spawn'}
+  -- Some customers arrive in their actual spawned cars, then leave it at the road and walk.
+  local road
+  if v.id=='dealer' and nav.road and serial%4~=0 then
+   local far={x=s.entry.x+35,y=s.entry.y+25,z=s.entry.z};road=nav.road(far,35)
+   if road and road.pos and dist(road.pos,s.entry)>14 then
+    local name,key=resolveCar(serial);g.model=name
+    g.car=trySpawnCar(key,road.pos,road.heading)
+    if g.car then at=road.pos end
+   end
+  end
+  local who,why=npc.spawn(model,at,{side='neutral',name='IBRA Guest'})
+  if not who then removeCar(g.car);vh.log('IBRA spawn refused: '..tostring(why));return end
+  g.who=who
+  if closing or suspended or not safe() or not s.enabled or not activeHours(v) then retire(g);return end
+  guests[#guests+1]=g
+  if swimmer then
+   if call('ENTITY::IS_ENTITY_IN_WATER',who.ped)==true then
+    call('TASK::TASK_WANDER_SWIM',who.ped,8.0);g.arrived=vh.game_time();g.phase='activity';g.engaged=true;voice(v,g,at)
+   else g.failed=true end
+  elseif g.car then
+   call('PED::SET_PED_INTO_VEHICLE',who.ped,g.car,-1)
+   if call('PED::GET_VEHICLE_PED_IS_USING',who.ped,false)==g.car then
+    g.trip=nav.drive(who.ped,g.car,s.entry,{radius=8,speed=9,timeout_ms=40000})
+    if g.trip then g.phase='drive';return end
+   end
+   -- Refusal: no pretend vehicle arrival; retire this visit and retry later.
+   g.failed=true
+  else walkInto(g,v,s)end
+ end)
+ busy=false
+ if not ok then if g and g.who then g.failed=true elseif g then removeCar(g.car)end;vh.log('IBRA guest exception: '..tostring(err))end
+end
+local function startActivity(g,v,s,now)
+ if g.swimmer then return end
+ if g.activityAt and now-g.activityAt<12000 then return end
+ g.activityAt=now
+ local list=scenarios[v.id];local hash=list[(g.serial+math.floor((now-g.arrived)/12000)-1)%#list+1]
+ -- Confirm using scenario later. Keep only our guest's tasks.
+ local heading=call('ENTITY::GET_ENTITY_HEADING',g.who.ped)or 0
+ call('TASK::CLEAR_PED_TASKS',g.who.ped,true,false)
+ call('TASK::TASK_START_SCENARIO_IN_PLACE_HASH',g.who.ped,hash,-1,true,0,heading,false)
+ g.scenario=hash
+ if v.id=='hotel' and not g.social then
+  for _,other in ipairs(guests) do
+   if other~=g and other.id=='hotel' and other.phase=='activity' and other.who:alive() and dist(other.who:pos(),g.who:pos())<9 then
+    -- Public social interaction only; booking is private and no intimate animation is generated.
+    call('TASK::TASK_TURN_PED_TO_FACE_ENTITY',g.who.ped,other.who.ped,2500,0.0,0.0,0.0)
+    g.social=true;other.social=true;break
+   end
+  end
+ end
+end
+local function charge(g,v,s)
+ if g.paid or not g.engaged then return end
+ local income=0;local expense=0
+ if v.id=='dealer' then
+  local model=g.model or select(1,resolveCar(g.serial))
+  if g.role=='seller' then
+   if g.arrivedByCar and model and state.balance>=3500 then expense=3500;s.stock[model]=(s.stock[model]or 0)+1;s.bought=s.bought+1 end
+  else
+   local chosen
+   for _,m in ipairs(cars)do if (s.stock[m]or 0)>0 and availableCar(m)then chosen=m;break end end
+   if chosen then s.stock[chosen]=s.stock[chosen]-1;income=6500;s.sold=s.sold+1;g.purchase=chosen end
+  end
+ elseif v.id=='market' then if s.goods>0 then s.goods=s.goods-1;s.sold=s.sold+1;income=18 end
+ elseif v.id=='hotel' then s.bookings=s.bookings+1;income=s.roomRate
+ else income=s.ticket end
+ g.paid=true;state.balance=state.balance+income-expense;state.earned=state.earned+income;state.spent=state.spent+expense;s.income=s.income+income;s.expenses=s.expenses+expense;s.visits=s.visits+1;state.visits=state.visits+1
+ save()
+ if v.id=='hotel' and s.room then
+  g.phase='roomwalk';g.who.on_arrive=function()g.phase='roomstay';g.roomAt=vh.game_time()end;g.who.on_give_up=function()g.phase='roomstay';g.roomAt=vh.game_time()end
+  if not g.who:go(s.room,{radius=2,height=2,timeout_ms=25000})then g.phase='roomstay';g.roomAt=vh.game_time()end
+ end
+ if income>0 then notify('إبرا: +$'..income..' من '..v.ar) elseif expense>0 then notify('إبرا: شراء سيارة -$'..expense)end
+end
+local function startExit(g,s)
+ if g.phase=='exit' or g.phase=='buyerwalk' or g.phase=='buyerdrive' then return end
+ if g.purchase and g.id=='dealer' and nav.road and not g.swimmer then
+  local road=nav.road(s.entry,25);local k=availableCar(g.purchase)
+  if road and road.pos and k then
+   local c=trySpawnCar(k,road.pos,road.heading)
+   if c then
+    g.purchasedCar=c;g.phase='buyerwalk';g.exitAt=vh.game_time()
+    g.who.on_arrive=function()
+     if closing or suspended then return end
+     call('PED::SET_PED_INTO_VEHICLE',g.who.ped,c,-1)
+     if call('PED::GET_VEHICLE_PED_IS_USING',g.who.ped,false)==c then
+      local dest={x=s.entry.x+65,y=s.entry.y+35,z=s.entry.z}
+      g.trip=nav.drive(g.who.ped,c,dest,{radius=8,speed=12,timeout_ms=35000})
+      if g.trip then g.phase='buyerdrive';return end
+     end
+     g.done=true
+    end
+    g.who.on_give_up=function()g.done=true end
+    if not g.who:go(road.pos,{radius=3,height=2,timeout_ms=25000})then g.done=true end
+    return
+   end
+  end
+ end
+ g.phase='exit';g.exitAt=vh.game_time()
+ g.who.on_arrive=function()g.done=true end
+ g.who.on_give_up=function()g.done=true end
+ if g.swimmer then g.who:leave()
+ else call('TASK::CLEAR_PED_TASKS',g.who.ped,true,false);if not g.who:go(s.entry,{radius=2,height=2,timeout_ms=40000})then g.done=true end end
 end
 local function tick()
  if closing or suspended or not safe() then clean();return end
  local pos=position(me());if not pos then clean();return end
  mapTick(pos)
- local pick,pickState,best=nil,nil,65
- for _,v in ipairs(venues) do local s=state.venues[v.id];if s.owned and s.enabled and ready(s) and activeHours(v) then local d=dist(pos,s.spot);if d<best then pick,pickState,best=v,s,d end end end
- local now=vh.game_time();for i=#guests,1,-1 do
+ local nearby={}
+ for _,v in ipairs(venues)do
+  local s=state.venues[v.id]
+  if s.owned and s.enabled and ready(s) and activeHours(v) then local d=dist(pos,s.spot);if d<85 then nearby[#nearby+1]={v=v,s=s,d=d}end end
+ end
+ table.sort(nearby,function(a,b)return a.d<b.d end)
+ local enabled={};for _,r in ipairs(nearby)do enabled[r.v.id]=true end
+ local now=vh.game_time();local counts={}
+ for i=#guests,1,-1 do
   local g=guests[i];local s=state.venues[g.id];local v=byid[g.id]
-  if not pick or g.id~=pick.id or not g.who:alive() or g.failed or now-g.born>90000 then
-   pcall(function()g.who:remove()end);table.remove(guests,i)
+  if not g.who:alive() or g.failed or g.done or now-g.born>300000 or dist(pos,s.spot)>130 then retire(g);table.remove(guests,i)
   else
-   if not g.arrived and not g.swimmer and dist(g.who:pos(),s.spot)<2.5 then g.arrived=now;g.dance=(g.id=='club' or g.id=='disco');sound(v.id..g.voice,g.who:pos()) end
-   if g.dance and vh.anim then local ok,why=vh.anim.play(g.who.ped,danceDict,'base',{loop=true});if ok or why~='loading' then g.dance=false end end
-   if g.arrived and not g.paid and now-g.arrived>=10000 then
-    g.paid=true;state.balance=state.balance+s.ticket;state.earned=state.earned+s.ticket;s.income=s.income+s.ticket;s.visits=s.visits+1;state.visits=state.visits+1;save()
-    notify('إبرا: +$'..s.ticket..' من زبون '..v.ar)
-   end
-   if g.arrived and now-g.arrived>45000 then sound('bye'..(g.female and 2 or 1),g.who:pos());g.who:remove();table.remove(guests,i) end
+   if g.phase=='buyerdrive' then local tripState=g.trip and g.trip:state();if tripState~='going' or now-g.exitAt>65000 then g.done=true end
+   elseif g.phase=='buyerwalk' then if now-g.exitAt>30000 then g.done=true end
+   elseif not enabled[g.id] then startExit(g,s)
+   elseif g.phase=='drive' then
+    local stateName=g.trip:state()
+    if stateName=='arrived'then
+     g.trip=nil;call('TASK::TASK_LEAVE_ANY_VEHICLE',g.who.ped,0,0);g.phase='disembark';g.disembarkAt=now
+    elseif stateName~='going'then g.failed=true end
+   elseif g.phase=='disembark' then
+    if call('PED::IS_PED_IN_ANY_VEHICLE',g.who.ped,false,false,false)==false then g.arrivedByCar=true;walkInto(g,v,s)
+    elseif now-g.disembarkAt>18000 then g.failed=true end
+   elseif g.phase=='walk' then
+    if dist(g.who:pos(),g.target)<2.5 then g.phase='activity';g.arrived=now;g.activityAt=0;voice(v,g,g.who:pos())end
+   elseif g.phase=='activity' then
+    if g.scenario and call('PED::IS_PED_USING_SCENARIO_HASH',g.who.ped,g.scenario)==true then g.engaged=true end
+    startActivity(g,v,s,now)
+    if now-g.arrived>=10000 then charge(g,v,s)end
+    if now-g.arrived>=(v.id=='hotel' and 150000 or v.id=='dealer' and 90000 or 120000)+(g.serial%4)*15000 then startExit(g,s)end
+   elseif g.phase=='roomstay' and now-g.roomAt>90000 then startExit(g,s)
+   elseif g.phase=='exit' and now-g.exitAt>45000 then g.done=true end
+   counts[g.id]=(counts[g.id] or 0)+1
   end
  end
- if pick and #guests<state.cap then addGuest(pick,pickState) end
+ if enabled.dealer then syncDisplay(state.venues.dealer)else for slot in pairs(displays)do clearDisplay(slot)end end
+ if #guests<crowdBudget() and #nearby>0 then
+  -- Balance concurrent nearby venues rather than selecting a single closest one.
+  table.sort(nearby,function(a,b)local ca,cb=counts[a.v.id]or 0,counts[b.v.id]or 0;if ca~=cb then return ca<cb end;return a.d<b.d end)
+  createGuest(nearby[1].v,nearby[1].s)
+ end
 end
-vh.every(7000,function() local ok,err=pcall(tick);if not ok then vh.log('IBRA tick stopped: '..tostring(err));clean();suspended=true end end)
-vh.on('mission_started',function() suspended=true;clean() end)
-vh.on('mission_ended',function() suspended=false end)
-vh.on('player_died',function() clean() end)
-vh.on_unload(function() closing=true;clean();for _,m in pairs(marks) do pcall(vh.marker_remove,m.id) end;save() end)
-vh.after(0,function() for _,v in ipairs(venues) do marker(v) end end)
-vh.log('IBRA Nightlife loaded; use ViceMenu > Lua mods')
+vh.every(4000,function()local ok,err=pcall(tick);if not ok then vh.log('IBRA tick stopped: '..tostring(err));clean();suspended=true end end)
+vh.on('mission_started',function()suspended=true;clean()end)
+vh.on('mission_ended',function()suspended=false end)
+vh.on('player_died',function()clean()end)
+vh.on_unload(function()closing=true;clean();for _,m in pairs(marks)do pcall(vh.marker_remove,m.id)end;save()end)
+vh.after(0,function()for _,v in ipairs(venues)do marker(v)end end)
+vh.log('IBRA Business expansion loaded (review); use ViceMenu > Lua mods')

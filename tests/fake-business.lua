@@ -1,0 +1,71 @@
+-- Integration tests for independently simulated gameplay. No live game claims.
+local now=0; local hour=21;local pos={x=0,y=0,z=0};local saved={balance=1000000,venues={},earned=0,spent=0,visits=0,cap=3,voices=true};local scene='free';local swimming=false;local spawned={};local notices={};local timer;local events={};local unload;local pages={};local markers={};local markerCount=0;local rejectMarker=1;local logs={};local drinks,dances,browse,inspect,swims,drives,entered=0,0,0,0,0,0,0;local cars={};local frames
+local function copy(x)if type(x)~='table'then return x end;local r={};for k,v in pairs(x)do r[k]=copy(v)end;return r end
+local function page(name)local p={items={}};function p:clear()self.items={}end;function p:info()end;function p:action(s,f)self.items[s]=f end;function p:toggle(s,b,f)self.items[s]=f end;function p:choice(s,o,i,f)self.items[s]=f end;function p:link()end;pages[name]=p;return p end
+vh={page=page,store={get=function(k,d)return copy(saved or d)end,set=function(k,v)saved=copy(v)end},
+ native=function(n,p,...)
+ local a={...}
+ if n=='PLAYER::IS_PLAYER_ONLINE'then return false end
+ if n=='PLAYER::PLAYER_PED_ID'then return 'player'end
+ if n=='ENTITY::DOES_ENTITY_EXIST'then return type(p)~='table'or not p.deleted end
+ if n=='ENTITY::IS_ENTITY_DEAD'then return false end
+ if n=='ENTITY::GET_ENTITY_COORDS'then return copy(pos)end
+ if n=='ENTITY::IS_ENTITY_IN_WATER'then return p=='player'and swimming or type(p)=='table'and p.wet==true end
+ if n=='PED::IS_PED_SWIMMING'then return swimming end
+ if n=='ENTITY::GET_ENTITY_HEADING'then return 0 end
+ if n=='CLOCK::GET_CLOCK_HOURS'then return hour end
+ if n=='TASK::TASK_WANDER_SWIM'then swims=swims+1;return end
+ if n=='TASK::TASK_START_SCENARIO_IN_PLACE_HASH'then p.scenario=a[1];if a[1]==0x68AA60CB or a[1]==0xF65E45FB or a[1]==0x0B063999 then drinks=drinks+1 elseif a[1]==0x7785B0CE or a[1]==0x6BDDE801 or a[1]==0x2D4B22B4 then dances=dances+1 elseif a[1]==0xD09D982D or a[1]==0x7D7D1A98 or a[1]==0x254CE80A then browse=browse+1 elseif a[1]==0xA1784D18 or a[1]==0x1B0344F7 then inspect=inspect+1 end;return end
+ if n=='PED::IS_PED_USING_SCENARIO_HASH'then return p.scenario==a[1]end
+ if n=='TASK::CLEAR_PED_TASKS'then p.scenario=nil;return end
+ if n=='TASK::TASK_TURN_PED_TO_FACE_ENTITY'then return end
+ if n=='PED::SET_PED_INTO_VEHICLE'then p.car=a[1];entered=entered+1;return end
+ if n=='PED::GET_VEHICLE_PED_IS_USING'then return p.car end
+ if n=='TASK::TASK_LEAVE_ANY_VEHICLE'then p.car=nil;return end
+ if n=='PED::IS_PED_IN_ANY_VEHICLE'then return p.car~=nil end
+ error('unknown native '..n)
+ end,
+ flow_state=function()return{busy=scene~='free',ticking=scene=='free'}end,
+ notify=function(x)notices[#notices+1]=x end,log=function(x)logs[#logs+1]=x end,game_time=function()return now end,
+ every=function(ms,fn)assert(ms==4000);timer=fn end,on=function(n,f)events[n]=f end,on_unload=function(f)unload=f end,after=function(_,f)f()end,
+ on_frame=function(f)frames=f end,ticks=function()return now end,
+ marker_add=function(q)if rejectMarker>0 then rejectMarker=rejectMarker-1;return nil end;markerCount=markerCount+1;markers[markerCount]={pos=copy(q)};return markerCount end,
+ marker_remove=function(i)markers[i]=nil;return true end,text_label=function()return true end,marker_name=function(i,n)markers[i].label=n;return true end,marker_colour=function(i,c)markers[i].colour=c;return true end,marker_scale=function()return true end,
+ audio={play_at=function()return 1 end,playing=function()return false end,stop=function()return true end},
+ find_model=function(n)return n,'vehicle'end,spawn_vehicle=function(n,q,h)local c={name=n,where=q};cars[#cars+1]=c;return c end,
+ entity_owner=function(c,o)if o then c.owner=o;return true end;return c.owner end,
+ delete_entity=function(c)c.deleted=true;return true end}
+package.preload.npc=function()return{spawn=function(m,at)
+ local w={model=m,ped={wet=at.z<0},aliveFlag=true,where=copy(at)}
+ spawned[#spawned+1]=w
+ function w:alive()return self.aliveFlag end;function w:pos()return self.where end
+ function w:remove()self.aliveFlag=false;return true end
+ function w:go(p,opts)self.where=copy(p);if self.on_arrive then self.on_arrive(self)end;return true end
+ function w:leave()self.aliveFlag=false;return true end
+ return w end}end
+package.preload.nav=function()return {road=function(p)return{pos=copy(p),heading=0}end,drive=function(p,c,at,opts)drives=drives+1;c.where=copy(at);return {state=function()return 'arrived'end,stop=function()end}end}end
+local function run()dofile('scripts/ibra-nightlife/main.lua')end
+local function press(n,l,...)assert(pages[n],n);local f=pages[n].items[l];assert(f,l);f(...)end
+local function tick(n)for i=1,n do now=now+4000;timer()end end
+local function alive()local n=0;for _,w in ipairs(spawned)do if w.aliveFlag then n=n+1 end end;return n end
+local disco='Disco / الديسكو';local club='Nightclub / الملهى';local bar='Bar / البار';local beach='Private beach / الشاطئ';local dealer='Car dealership / معرض السيارات';local market='Market / الماركت';local hotel='Hotel / الفندق'
+local function setup(n,x)pos={x=x,y=0,z=0};press(n,'Set entrance here / حدد المدخل');pos={x=x+10,y=0,z=0};press(n,'Set customer area here / حدد مكان الزبائن');press(n,'Buy / شراء');press(n,'Open / فتح المشروع',true)end
+run();setup(club,0);setup(bar,20);pos={x=10,y=0,z=0};tick(18);assert(alive()>5,'adaptive initial crowd exceeds previous fixed limit');assert(saved.visits>5 and drinks>0 and dances>0,'venue scenarios and admissions');local clubMarkers=0;for _,m in pairs(markers)do if m.label=='IBRA_NIGHTLIFE_CLUB'then clubMarkers=clubMarkers+1;assert(m.colour=='purple')end end;assert(clubMarkers==1,'marker retry/one marker')
+local old=saved.visits;tick(120);assert(saved.visits>old+5,'admissions continue after previous guests depart')
+-- independent overnight hours, closing only one property must not terminate the other.
+press(club,'Opening hour / ساعة الفتح',9);press(club,'Closing hour / ساعة الإغلاق',17);assert(saved.venues.club.open==8 and saved.venues.club.close==16)
+local visits=saved.venues.club.visits;tick(40);assert(saved.venues.club.visits==visits and saved.venues.bar.visits>0)
+press(club,'Open / فتح المشروع',false);press(bar,'Open / فتح المشروع',false)
+setup(disco,80);pos={x=90,y=0,z=0};tick(45);assert(saved.venues.disco.visits>0);press(disco,'Open / فتح المشروع',false)
+setup(beach,120);pos={x=132,y=0,z=-1};swimming=true;press(beach,'Set water point (swim) / حدد نقطة السباحة');swimming=false
+press(beach,'Opening hour / ساعة الفتح',1);press(beach,'Closing hour / ساعة الإغلاق',1);pos={x=130,y=0,z=0};tick(60);assert(swims>0 and saved.venues.beach.visits>0);press(beach,'Open / فتح المشروع',false)
+setup(dealer,200);press(dealer,'Opening hour / ساعة الفتح',1);press(dealer,'Closing hour / ساعة الإغلاق',1)
+pos={x=211,y=5,z=0};press(dealer,'Save display parking / حدد مكان عرض السيارة')
+pos={x=210,y=0,z=0};tick(100);assert(drives>0 and entered>0 and #cars>0 and inspect>0,'real vehicle arrival and inspecting task');assert(saved.venues.dealer.sold>0 and saved.venues.dealer.bought>0,'sales and trade-ins');press(dealer,'Open / فتح المشروع',false)
+setup(market,400);pos={x=410,y=0,z=0};tick(70);assert(browse>0 and saved.venues.market.sold>0 and saved.venues.market.goods<50,'market sales');local g=saved.venues.market.goods;press(market,'Buy 50 products / اشتر 50 قطعة');assert(saved.venues.market.goods==g+50);press(market,'Open / فتح المشروع',false)
+setup(hotel,600);pos={x=613,y=0,z=0};press(hotel,'Set room entrance / حدد مدخل الغرف');pos={x=610,y=0,z=0};tick(55);assert(saved.venues.hotel.bookings>0,'room bookings');assert(saved.venues.hotel.room.x==613)
+local balance=saved.balance;scene='mission';events.mission_started();assert(alive()==0);tick(10);assert(saved.balance==balance);scene='free';events.mission_ended();tick(6);assert(alive()>0)
+unload();assert(alive()==0 and next(markers)==nil);for _,c in ipairs(cars)do assert(c.deleted,'only own cars cleaned')end
+run();assert(saved.balance>=0);assert(saved.venues.dealer.sold>0 and saved.venues.hotel.bookings>0 and saved.venues.club.open==8)
+for _,l in ipairs(logs)do assert(not l:find('exception') and not l:find('tick stopped') and not l:find('skipped'),l)end
+print('PASS: seven venue types; >5 guests; continuous visits; independent hours; activity tasks; cars arrive and leave; stock sales and trade-ins; market restocking; hotel reservations; mission cleanup and persistence')
