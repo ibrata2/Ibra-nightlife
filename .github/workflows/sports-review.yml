@@ -13,7 +13,7 @@ jobs:
         run: lua5.4 tests/fake-game.lua && lua5.4 tests/fake-trainer.lua
       - name: Run installed sports mock tests
         run: |
-          for f in tests/*racing*.lua tests/ibra-racing/test_racing.lua tests/*parkour*.lua tests/*carball*.lua; do
+          for f in tests/*racing*.lua tests/ibra-racing/test_racing.lua tests/*parkour*.lua tests/carball/fake-game.lua; do
             test ! -f "$f" || lua5.4 "$f"
           done
       - run: zip -q -r IBRA-Sports-review.zip README.md Install.ps1 scripts/ibra-nightlife scripts/ibra-racing scripts/ibra-parkour scripts/ibra-carball -x '*/store.json' '*.log'
