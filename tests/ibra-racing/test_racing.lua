@@ -9,7 +9,7 @@ local pages,events,timers,marks,notices,drives,emits={}, {}, {}, {}, {}, {}, {}
 local saved={}
 local spawnCars,spawnPeds=0,0
 local blocked=false;local badLanding=false;local coneCount=0
-local function nextid()seq=seq+1;return seq end
+local function nextid()repeat seq=seq+1 until not entities[seq];return seq end
 local function page(title)
  local p={title=title,rows={}}
  function p:clear()self.rows={}end
