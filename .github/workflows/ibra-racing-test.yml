@@ -1,0 +1,16 @@
+name: IBRA Racing offline tests
+on:
+  push:
+    branches: ['review/ibra-racing', 'review/business-expansion', 'main']
+    paths: ['scripts/ibra-racing/**', 'tests/ibra-racing/**', '.github/workflows/ibra-racing-test.yml']
+  pull_request:
+    paths: ['scripts/ibra-racing/**', 'tests/ibra-racing/**', '.github/workflows/ibra-racing-test.yml']
+permissions:
+  contents: read
+jobs:
+  offline-lua:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y lua5.4
+      - run: luac5.4 -p scripts/ibra-racing/main.lua && lua5.4 tests/ibra-racing/test_racing.lua
