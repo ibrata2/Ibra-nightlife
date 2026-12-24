@@ -1344,7 +1344,7 @@ local function tick()
  mapTick(pos)
  for _,v in ipairs(venues)do
   local s=state.venues[v.id];local r=raisedRuntime[v.id]
-  if s.raised and (s.pendingBuild or (s.owned and s.enabled and activeHours(v))) and s.raisedPlan and s.spot and dist(pos,s.spot)<65then raisedTick(v,s,vh.game_time())
+  if s.raised and (s.pendingBuild or (s.owned and s.enabled and activeHours(v))) and s.raisedPlan and s.spot and dist(pos,s.spot)<65 then raisedTick(v,s,vh.game_time())
   elseif r then clearSite(v.id)end
  end
  local nearby={}
