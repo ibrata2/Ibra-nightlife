@@ -1,5 +1,5 @@
 -- Integration tests for independently simulated gameplay. No live game claims.
-local now=0; local hour=21;local pos={x=0,y=0,z=0};local saved={balance=1000000,venues={},earned=0,spent=0,visits=0,cap=3,voices=true};local scene='free';local swimming=false;local spawned={};local notices={};local timer;local events={};local unload;local pages={};local markers={};local markerCount=0;local rejectMarker=1;local logs={};local drinks,dances,browse,inspect,swims,drives,entered=0,0,0,0,0,0,0;local cars={};local frames
+local now=0; local hour=21;local pos={x=0,y=0,z=0};local saved={balance=1000000,venues={},earned=0,spent=0,visits=0,cap=3,voices=true};local scene='free';local swimming=false;local spawned={};local notices={};local timer;local events={};local unload;local pages={};local markers={};local markerCount=0;local rejectMarker=1;local logs={};local drinks,dances,browse,inspect,swims,drives,entered=0,0,0,0,0,0,0;local cars={};local frames;local entryAnimations=0;local conversations=0;local checkedCars={}
 local function copy(x)if type(x)~='table'then return x end;local r={};for k,v in pairs(x)do r[k]=copy(v)end;return r end
 local function page(name)local p={items={}};function p:clear()self.items={}end;function p:info()end;function p:action(s,f)self.items[s]=f end;function p:toggle(s,b,f)self.items[s]=f end;function p:choice(s,o,i,f)self.items[s]=f end;function p:link()end;pages[name]=p;return p end
 vh={page=page,store={get=function(k,d)return copy(saved or d)end,set=function(k,v)saved=copy(v)end},
@@ -19,9 +19,13 @@ vh={page=page,store={get=function(k,d)return copy(saved or d)end,set=function(k,
  if n=='PED::IS_PED_USING_SCENARIO_HASH'then return p.scenario==a[1]end
  if n=='TASK::CLEAR_PED_TASKS'then p.scenario=nil;return end
  if n=='TASK::TASK_TURN_PED_TO_FACE_ENTITY'then return end
- if n=='PED::SET_PED_INTO_VEHICLE'then p.car=a[1];entered=entered+1;return end
+ if n=='TASK::TASK_WANDER_AND_CONVERSE_WITH_PED'then conversations=conversations+1;return end
+ if n=='MISC::IS_POSITION_OCCUPIED'then return false end
+ if n=='TASK::TASK_ENTER_VEHICLE'then p.car=a[1];a[1].driver=p;entryAnimations=entryAnimations+1;return end
+ if n=='VEHICLE::GET_PED_IN_VEHICLE_SEAT'then return p.driver end
+ if n=='PED::SET_PED_INTO_VEHICLE'then p.car=a[1];a[1].driver=p;entered=entered+1;return end
  if n=='PED::GET_VEHICLE_PED_IS_USING'then return p.car end
- if n=='TASK::TASK_LEAVE_ANY_VEHICLE'then p.car=nil;return end
+ if n=='TASK::TASK_LEAVE_ANY_VEHICLE'then if p.car then p.car.driver=nil end;p.car=nil;return end
  if n=='PED::IS_PED_IN_ANY_VEHICLE'then return p.car~=nil end
  error('unknown native '..n)
  end,
@@ -61,7 +65,7 @@ setup(beach,120);pos={x=132,y=0,z=-1};swimming=true;press(beach,'Set water point
 press(beach,'Opening hour / ساعة الفتح',1);press(beach,'Closing hour / ساعة الإغلاق',1);pos={x=130,y=0,z=0};tick(60);assert(swims>0 and saved.venues.beach.visits>0);press(beach,'Open / فتح المشروع',false)
 setup(dealer,200);press(dealer,'Opening hour / ساعة الفتح',1);press(dealer,'Closing hour / ساعة الإغلاق',1)
 pos={x=211,y=5,z=0};press(dealer,'Save display parking / حدد مكان عرض السيارة')
-pos={x=210,y=0,z=0};tick(100);assert(drives>0 and entered>0 and #cars>0 and inspect>0,'real vehicle arrival and inspecting task');assert(saved.venues.dealer.sold>0 and saved.venues.dealer.bought>0,'sales and trade-ins');press(dealer,'Open / فتح المشروع',false)
+pos={x=210,y=0,z=0};tick(100);assert(drives>0 and entered>0 and #cars>0 and inspect>0,'real vehicle arrival and inspecting task');assert(saved.venues.dealer.sold>0 and saved.venues.dealer.bought>0,'sales and trade-ins');assert(entryAnimations>0,'actual entry animation issued');local inspected,exact=0,0;for _,line in ipairs(logs)do if line:find('IBRA showroom inspected',1,true) then inspected=inspected+1 end;if line:find('same display vehicle',1,true) then exact=exact+1 end end;assert(inspected>=2 and exact==saved.venues.dealer.sold,'two or more inspections before exact displayed car sale');press(dealer,'Open / فتح المشروع',false)
 setup(market,400);pos={x=410,y=0,z=0};tick(70);assert(browse>0 and saved.venues.market.sold>0 and saved.venues.market.goods<50,'market sales');local g=saved.venues.market.goods;press(market,'Buy 50 products / اشتر 50 قطعة');assert(saved.venues.market.goods==g+50);press(market,'Open / فتح المشروع',false)
 setup(hotel,600);pos={x=613,y=0,z=0};press(hotel,'Set room entrance / حدد مدخل الغرف');pos={x=610,y=0,z=0};tick(55);assert(saved.venues.hotel.bookings>0,'room bookings');assert(saved.venues.hotel.room.x==613)
 local balance=saved.balance;scene='mission';events.mission_started();assert(alive()==0);tick(10);assert(saved.balance==balance);scene='free';events.mission_ended();tick(6);assert(alive()>0)
