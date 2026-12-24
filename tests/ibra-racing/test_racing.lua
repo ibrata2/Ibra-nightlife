@@ -8,7 +8,7 @@ local playerCar,online,busy=2,false,false
 local pages,events,timers,marks,notices,drives,emits={}, {}, {}, {}, {}, {}, {}
 local saved={}
 local spawnCars,spawnPeds=0,0
-local blocked=false;local badLanding=false;local coneCount=0
+local blocked=false;local badLanding=false;local noRoad=false;local coneCount=0
 local function nextid()repeat seq=seq+1 until not entities[seq];return seq end
 local function page(title)
  local p={title=title,rows={}}
@@ -47,8 +47,8 @@ vh={
  marker_remove=function(i)marks[i]=nil end,marker_name=function()end,marker_colour=function()end,
  text_label=function()return true end,text_label_clear=function()end,
  buffer=function()return{f32=function(self)return self.height end,vector=function(self)return self.normal end}end,
- find_model=function(n)return n,n=='prop_am_roadcone_01a'and'object'or nil end,
- spawn_object=function(k,p)local id=nextid();entities[id]={pos=cp(p),type='cone'};coneCount=coneCount+1;return id end,
+ find_model=function(n)return n,n:match('^prop_am_')and'object'or nil end,
+ spawn_object=function(k,p)local id=nextid();entities[id]={pos=cp(p),type=k};coneCount=coneCount+1;return id end,
  spawn_vehicle=function(k,p,h)local id=nextid();entities[id]={pos=cp(p),type='car'};spawnCars=spawnCars+1;return id end,
  spawn_ped=function(k,p,h)local id=nextid();entities[id]={pos=cp(p),type='ped'};spawnPeds=spawnPeds+1;return id end,
  entity_owner=function(e,o)if not entities[e]then return nil end;if o~=nil then entities[e].owner=o;return true end;return entities[e].owner end,
@@ -61,7 +61,7 @@ vh={
 }
 package.preload.nav=function()
  return{
- road=function(p,max)assert(max==6);return{pos=cp(p),heading=0}end,
+ road=function(p,max)assert(max==6);if noRoad then return nil end;return{pos=cp(p),heading=0}end,
  drive=function(p,c,target,opts)
   assert(entities[p]and entities[c]and entities[c].driver==p)
   local trip={ped=p,car=c,target=cp(target),opts=opts}
@@ -153,18 +153,33 @@ local function autoCount()local n=0;for _,e in pairs(entities)do if e.owner=='IB
 for mode=1,3 do
  act(R,'Mode',mode);move(0,0);event('ibra:racing:auto');advance(10)
  local area=saved.racing_v1.autoTracks[mode][1]
- assert(area and area.auto and #area.cones>=3 and autoCount()==#area.cones)
+ assert(area and area.auto and #area.cones==0 and #area.raceway>=7 and #area.raceway<=20 and autoCount()==#area.raceway,'mode '..mode..': raceway not installed')
+ local walls,markers=0,0
+ for _,q in ipairs(area.raceway)do
+  if q.wall then assert(q.model=='prop_am_fencetech_raceway_01_4m'or q.model=='prop_am_racing_barrier_01a');walls=walls+1
+  else assert(q.model=='prop_am_racing_marker_01a'or q.model=='prop_am_racing_drag_light_01a');markers=markers+1 end
+ end
+ assert(walls>=6 and markers>=1 and not area.offroad)
  assert(#area.cp>=(mode==3 and 3 or 1))
  assert(saved.racing_v1.tracks[mode].revision==old[mode].revision and #saved.racing_v1.scores==oldScores)
  if mode==2 then assert(area.start.x==area.finish.x and area.start.y==area.finish.y)end
 end
 act(R,'Mode',1);move(100,100);blocked=true;event('ibra:racing:auto');advance(10)
 assert(#saved.racing_v1.autoTracks[1]==1 and autoCount()==0)
-blocked=false;badLanding=true;event('ibra:racing:auto');advance(10)
+blocked=false;noRoad=true;event('ibra:racing:auto');advance(10)
+assert(#saved.racing_v1.autoTracks[1]==1 and autoCount()==0)
+noRoad=false;badLanding=true;event('ibra:racing:auto');advance(10)
 assert(#saved.racing_v1.autoTracks[1]==1 and autoCount()==0)
 badLanding=false;event('ibra:racing:auto');advance(10);assert(#saved.racing_v1.autoTracks[1]==2)
 event('unload');assert(autoCount()==0 and entities[99])
 pages={};events={};timers={};dofile(script)
 assert(row(R,'بناء حلبة').fn and row(R,'الحلبات المحفوظة').choice==3)
 event('unload')
-print('PASS: hub automatic sprint/circuit/slalom with physical cones, blocked and failed placement rollback, independent save slots and reload')
+-- Old cone arena survives the new version and its original restore action still works.
+local original=cp(saved.racing_v1.autoTracks[1][1])
+original.raceway=nil;original.cones={point(4,8),point(4,38),point(4,68),point(4,98)};original.revision=50000003
+saved.racing_v1.autoTracks[1][3]=original;saved.racing_v1.autoSelected[1]=3
+pages={};events={};timers={};dofile(script);move(0,0)
+act(R,'إظهار الحلبة');advance(10);assert(autoCount()==4)
+event('unload');assert(autoCount()==0)
+print('PASS: hub automatic real road-only raceway sections and signs, no-road and failed-placement rollback, legacy cone restore, independent saves and reload')

@@ -7,6 +7,11 @@ local MAX_LEG=240
 local MAX_TOTAL=1200
 local MAX_RACERS=2
 local OWNER='IBRA RACING entities'
+local WALL_MODEL='prop_am_fencetech_raceway_01_4m'
+local BARRIER_MODEL='prop_am_racing_barrier_01a'
+local MARKER_MODEL='prop_am_racing_marker_01a'
+local LIGHT_MODEL='prop_am_racing_drag_light_01a'
+local racewayModels={[WALL_MODEL]=true,[BARRIER_MODEL]=true,[MARKER_MODEL]=true,[LIGHT_MODEL]=true}
 local state={mode=1,npcs=1,tracks={},scores={},autoTracks={},autoSelected={}}
 local function num(v,default,lo,hi)
  if type(v)~='number' or v~=v or v==math.huge or v==-math.huge then return default end
@@ -41,10 +46,15 @@ for i=1,3 do
   for j=1,math.min(#group,5) do
    local a=group[j]
    if type(a)=='table' and vec(a.start) and vec(a.finish) then
-    local c={start=vec(a.start),finish=vec(a.finish),cp={},cones={},revision=num(a.revision,50000000+j,50000000,100000000),offroad=a.offroad==true,auto=true}
+    local c={start=vec(a.start),finish=vec(a.finish),cp={},cones={},raceway={},revision=num(a.revision,50000000+j,50000000,100000000),offroad=a.offroad==true,auto=true}
     if type(a.cp)=='table' then for k=1,math.min(#a.cp,MAX_CP) do local q=vec(a.cp[k]);if not q then break end;c.cp[#c.cp+1]=q end end
     if type(a.cones)=='table' then for k=1,math.min(#a.cones,8) do local q=vec(a.cones[k]);if not q then break end;c.cones[#c.cones+1]=q end end
-    if #c.cp>0 and #c.cones>=2 then state.autoTracks[i][#state.autoTracks[i]+1]=c end
+    if type(a.raceway)=='table' then for k=1,math.min(#a.raceway,20) do
+     local q=a.raceway[k];local at=type(q)=='table' and vec(q.at)
+     if not at or not racewayModels[q.model] or type(q.heading)~='number' or q.heading~=q.heading or math.abs(q.heading)>8 then break end
+     c.raceway[#c.raceway+1]={at=at,model=q.model,heading=q.heading,wall=q.wall==true}
+    end end
+    if #c.cp>0 and (#c.cones>=2 or #c.raceway>=4) then state.autoTracks[i][#state.autoTracks[i]+1]=c end
    end
   end
  end
@@ -157,7 +167,7 @@ end
 local function deleteOwned(e)
  if owned(e) then pcall(vh.delete_entity,e) end
 end
--- Automatic track builder: saved independently; physical, owned, ground-placed cones.
+-- Automatic raceway uses existing verified road nodes and physical race-specific objects. It does not create asphalt or paint terrain.
 local courseTag='IBRA Racing arena';local courseProps={};local courseTrack=nil;local building=false
 local pending={}
 local function removeCourse(list)
@@ -179,24 +189,121 @@ local function roadGround(q,p)
  if not ok or type(road)~='table' or not vec(road.pos) or dist(q,road.pos)>6 then return nil end
  return ground(road.pos,p,1.8)
 end
-local function coneAt(q,p)
- local a=ground(q,p,.8);if not a then return nil end
- local key,kind=vh.find_model('prop_am_roadcone_01a');if not key or kind~='object'then return nil end
+local function actualDimensions(o)
+ local hash=call('ENTITY::GET_ENTITY_MODEL',o)
+ if type(hash)~='number'or hash==0 or not vh.buffer then return nil end
+ local lo,hi=vh.buffer(64),vh.buffer(64)
+ call('MISC::GET_MODEL_DIMENSIONS',hash,lo,hi)
+ local a,b=vec(lo:vector(0)),vec(hi:vector(0))
+ if not a or not b then return nil end
+ local x,y,z=b.x-a.x,b.y-a.y,b.z-a.z
+ if x<=0 or y<=0 or z<=0 or x>30 or y>30 or z>12 then return nil end
+ return{x=x,y=y,z=z}
+end
+local function rayCollision(o,at,h,p)
+ if not vh.native_id or not vh.native_id('SHAPETEST::START_SHAPE_TEST_LOS_PROBE')or not vh.native_id('SHAPETEST::GET_SHAPE_TEST_RESULT')then return false end
+ local hit,impact,normal,found=vh.buffer(64),vh.buffer(64),vh.buffer(64),vh.buffer(64)
+ local ax,ay=math.cos(h)*2, -math.sin(h)*2
+ local id=call('SHAPETEST::START_SHAPE_TEST_LOS_PROBE',{x=at.x-ax,y=at.y-ay,z=at.z+.7},{x=at.x+ax,y=at.y+ay,z=at.z+.7},17,p,7)
+ if type(id)~='number'or id==0 then return false end
+ for _=1,8 do
+  local status=call('SHAPETEST::GET_SHAPE_TEST_RESULT',id,hit,impact,normal,found,true)
+  if status==2 then return hit:i32(0)~=0 and found:entity(0)==o end
+  if status~=1 then return false end
+  vh.wait(0)
+ end
+ return false
+end
+local function placeRacePiece(model,q,h,p,wall)
+ local a=ground(q,p,wall and 1.6 or 1);if not a then return nil end
+ local key,kind=vh.find_model(model);if not key or kind~='object'then return nil end
  local o=vh.spawn_object(key,{x=a.x,y=a.y,z=a.z+.15});if not o then return nil end
  if vh.entity_owner(o,courseTag)~=true then pcall(vh.delete_entity,o);return nil end
+ call('ENTITY::SET_ENTITY_HEADING',o,h)
  local landed=call('OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY',o,true,false)
  call('ENTITY::FREEZE_ENTITY_POSITION',o,true)
- if landed~=true or not validEntity(o) or dist(position(o),a)>2 or call('ENTITY::IS_ENTITY_IN_WATER',o)~=false then pcall(vh.delete_entity,o);return nil end
- return o,a
+ local at=position(o)
+ if landed~=true or not validEntity(o) or not at or dist(at,a)>2 or call('ENTITY::IS_ENTITY_IN_WATER',o)~=false then pcall(vh.delete_entity,o);return nil end
+ local measured,dim=pcall(actualDimensions,o);if not measured then dim=nil end
+ -- Unknown dimensions are never substituted. A huge measured asset isn't suitable at this spacing.
+ if dim and (math.max(dim.x,dim.y)>6 or dim.z>4.5)then pcall(vh.delete_entity,o);return nil end
+ local ok,collision=pcall(rayCollision,o,at,h,p);collision=wall and ok and collision==true
+ return o,{at=a,model=model,heading=h,wall=wall==true},collision
+end
+local function coneAt(q,p)
+ return placeRacePiece('prop_am_roadcone_01a',q,0,p,false)
+end
+local function clearRacewayLine(pts,p)
+ for i=2,#pts do
+  local a,b=pts[i-1],pts[i];local n=math.ceil(dist(a,b)/8)
+  for j=0,n do
+   local f=j/n;local q={x=a.x+(b.x-a.x)*f,y=a.y+(b.y-a.y)*f,z=a.z+(b.z-a.z)*f}
+   if not ground(q,p,2.2)then return false end
+  end
+ end
+ return true
 end
 local function installCourse(t,p)
- if courseTrack==t and #courseProps==#t.cones then
+ local entries=t.raceway or {};local count=#entries>0 and #entries or #t.cones
+ if courseTrack==t and #courseProps==count then
   local ok=true;for _,o in ipairs(courseProps)do if not validEntity(o) then ok=false end end
   if ok then return true end
  end
  clearCourse()
- for _,q in ipairs(t.cones)do local o=coneAt(q,p);if not o then clearCourse();return false end;courseProps[#courseProps+1]=o end
+ if #entries>0 then
+  for _,a in ipairs(entries)do
+   local o=placeRacePiece(a.model,a.at,a.heading,p,a.wall)
+   if not o then clearCourse();return false end;courseProps[#courseProps+1]=o
+  end
+  local pts={t.start};for _,q in ipairs(t.cp)do pts[#pts+1]=q end;pts[#pts+1]=t.finish
+  if not clearRacewayLine(pts,p)then clearCourse();return false end
+ else
+  for _,q in ipairs(t.cones)do local o=coneAt(q,p);if not o then clearCourse();return false end;courseProps[#courseProps+1]=o end
+ end
  courseTrack=t;return true
+end
+local function raceway(pts,p,here)
+ local props,records={},{};pending=props
+ local collisions,wallCount=0,0
+ local function add(model,q,h,wall)
+  if dist(here,q)<4 then return false end
+  for _,x in ipairs(records)do if dist(x.at,q)<5.5 then return nil,'near another piece' end end
+  local o,r,hit=placeRacePiece(model,q,h,p,wall)
+  if not o and wall then o,r,hit=placeRacePiece(BARRIER_MODEL,q,h,p,true)end
+  if not o then return false end
+  props[#props+1]=o;records[#records+1]=r
+  if wall then wallCount=wallCount+1;if hit then collisions=collisions+1 end end
+  return true
+ end
+ -- At two stations per segment, build separated paired raceway wall sections, not a fake painted overlay.
+ -- Eight metres clear of the centreline allows conservative spacing when actual dimensions are unavailable.
+ for i=2,#pts do
+  local a,b=pts[i-1],pts[i];local dx,dy=b.x-a.x,b.y-a.y;local len=math.sqrt(dx*dx+dy*dy)
+  if len<15 then return nil end;local h=math.atan(dx,dy);local nx,ny=dy/len,-dx/len
+  for _,fraction in ipairs({.24,.76})do
+   local x,y,z=a.x+dx*fraction,a.y+dy*fraction,a.z+(b.z-a.z)*fraction
+   for _,sign in ipairs({1,-1})do
+    local q={x=x+nx*sign*8,y=y+ny*sign*8,z=z}
+    local ok,why=add(WALL_MODEL,q,h,true)
+    if not ok and why~='near another piece'then return nil end
+    vh.wait(30)
+   end
+  end
+ end
+ -- Physical start/end racing lights and marker boards, installed outside the driving lane.
+ for _,i in ipairs({1,#pts})do
+  if i==1 or dist(pts[1],pts[i])>15 then
+   local a=pts[i];local b=i==1 and pts[2]or pts[i-1];local dx,dy=b.x-a.x,b.y-a.y;local len=math.sqrt(dx*dx+dy*dy);local h=math.atan(dx,dy)
+   local model=i==1 and LIGHT_MODEL or MARKER_MODEL
+   local ok=add(model,{x=a.x+dy*12/len,y=a.y-dx*12/len,z=a.z},h,false)
+   if not ok then ok=add(model,{x=a.x-dy*12/len,y=a.y+dx*12/len,z=a.z},h,false)end
+   if not ok then return nil end
+  end
+ end
+ -- Verify the road centreline remains clear after spawning. A large unseen piece cannot be left in the route.
+ if not clearRacewayLine(pts,p)then return nil end
+ if wallCount<math.max(6,(#pts-1)*2)then return nil end
+ return props,records,wallCount,collisions
 end
 local function autoBuild()
  if race then return note('ألغ السباق الحالي أولاً')end
@@ -209,7 +316,7 @@ local function autoBuild()
  local patterns=mode==1 and {{0,0},{30,0},{60,0},{90,0}} or mode==2 and {{0,0},{35,0},{35,28},{0,28},{0,0}} or {{0,0},{20,8},{40,-8},{60,8},{80,0}}
  for _,scale in ipairs({1,.8})do
   for _,delta in ipairs({0,math.pi/2,-math.pi/2,math.pi})do
-   for _,offroad in ipairs(mode==3 and {true,false} or {false,true})do
+   for _,offroad in ipairs({false})do
     if not free() then return note('توقف البناء بسبب تغير وضع اللعب')end
     vh.wait(30)
     local h=heading+delta;local pts={};local fwd,side={x=math.sin(h),y=math.cos(h)},{x=math.cos(h),y=-math.sin(h)}
@@ -220,7 +327,7 @@ local function autoBuild()
      pts[#pts+1]=a
     end
     if #pts==#patterns then
-     local t={start=pts[1],finish=pts[#pts],cp={},cones={},auto=true,offroad=offroad,revision=50000000+#group+1}
+     local t={start=pts[1],finish=pts[#pts],cp={},cones={},raceway={},auto=true,offroad=false,revision=50000000+#group+1}
      for i=2,#pts-1 do t.cp[#t.cp+1]=pts[i]end
      local valid=route(t,mode)~=nil
      if valid then for i=2,#pts do
@@ -233,33 +340,22 @@ local function autoBuild()
       if not valid then break end
      end end
      if valid then
-      local props={};pending=props
-      for i,a in ipairs(pts) do
-       if i<#pts or mode~=2 then
-        local b=pts[i+1]or pts[i-1];local dx,dy=b.x-a.x,b.y-a.y;local len=math.sqrt(dx*dx+dy*dy)
-        local o,q
-        if len>1 then for _,sgn in ipairs({1,-1})do
-         local desired={x=a.x-dy*4*sgn/len,y=a.y+dx*4*sgn/len,z=a.z}
-         if dist(here,desired)>3 then o,q=coneAt(desired,p);if o then break end end
-        end end
-        if not o then valid=false;break end
-        props[#props+1]=o;t.cones[#t.cones+1]=q
-       end
-      end
-      if valid and #props>=3 and state.mode==mode and free() then
+      local props,records,walls,hits=raceway(pts,p,here)
+      if props and #props>=4 and state.mode==mode and free() then
+       t.raceway=records
        local previous=state.autoSelected[mode];group[#group+1]=t;state.autoSelected[mode]=#group
        if not save() then group[#group]=nil;state.autoSelected[mode]=previous;removeCourse(props);pending={};return note('فشل حفظ الحلبة')end
        clearCourse();courseProps=props;courseTrack=t;pending={};setMarker(t.start,'IBRA race start');refresh()
-       vh.log('IBRA RACING LIVE: auto arena '..modeNames[mode]..' '..#props..' grounded cones; '..#t.cp..' gates')
-       return note('تم بناء حلبة السباق وحفظها؛ توجّه للبداية واضغط دخول السباق')
+       vh.log('IBRA RACING LIVE: existing-road raceway '..modeNames[mode]..' walls='..walls..' collision rays='..hits..' physical props='..#props)
+       return note('تم تركيب حواجز وعلامات سباق على طريق موجود؛ توجّه للبداية. لم نُنشئ أسفلت جديد')
       end
-      removeCourse(props);pending={}
+      removeCourse(pending);pending={}
      end
     end
    end
   end
  end
- note('ما لكينا مسار واضح وآمن؛ جرب ساحة مفتوحة أو طريق مستقيم')
+ note('ما لكينا طريقاً عريضاً وخالياً لتركيب الحواجز؛ جرب مدرجاً أو طريقاً واسعاً')
 end
 local function requestAuto()
  if building or race then return note('انتظر أو ألغ السباق الجاري')end
@@ -486,9 +582,10 @@ end
 refresh=function()
  root:clear();edit:clear();board:clear();result:clear()
  root:action('بناء حلبة سباق تلقائياً هنا | Auto build',requestAuto)
+ root:info('حواجز وعلامات فعلية على طريق موجود؛ لا يصب أسفلت جديد')
  root:info('Story mode only / فردي فقط')
  local choices={'المسار اليدوي المحفوظ'}
- for i,t in ipairs(state.autoTracks[state.mode])do choices[#choices+1]='حلبة تلقائية '..i..' | '..#t.cones..' cones' end
+ for i,t in ipairs(state.autoTracks[state.mode])do choices[#choices+1]='حلبة تلقائية '..i..' | '..(#(t.raceway or {})>0 and (#t.raceway..' قطع حلبة') or (#t.cones..' أقماع قديمة')) end
  if #choices>1 then
   root:choice('الحلبات المحفوظة | Saved arenas',choices,state.autoSelected[state.mode]+1,function(i)
    if race or building then return refresh()end
