@@ -967,17 +967,17 @@ rentJetSki=function(v,s)
  if vh.entity_owner(c,rentalTag)~=true or call('ENTITY::IS_ENTITY_IN_WATER',c)~=true then pcall(vh.delete_entity,c);return notify('لم يؤكد المحرك وجود الجتسكي في الماء')end
  rentalVehicles[v.id]=c;specialMarker(v,'Jet Ski Rental',q);vh.log('IBRA beach rental Seashark confirmed in water');notify('الجتسكي جاهز للإيجار عند النقطة')
 end
-local function layoutTick(nearby,enabled,now)
+local function layoutTick(nearby,enabled,now,openNow)
  for k,r in pairs(furniture)do if not enabled[r.id]then removeFurnishing(r.entity);furniture[k]=nil;autoSeats[r.id]=nil end end
  for k,r in pairs(structures)do if not enabled[r.id]then if vh.entity_owner(r.entity)==structureTag then pcall(vh.delete_entity,r.entity)end;structures[k]=nil end end
  for k,m in pairs(siteMarkers)do if not enabled[m.id]then pcall(vh.marker_remove,m.marker);siteMarkers[k]=nil end end
- for k,r in pairs(staff)do if not enabled[r.id]then pcall(function()r.who:remove()end);staff[k]=nil end end
+ for k,r in pairs(staff)do if not openNow[r.id]then pcall(function()r.who:remove()end);staff[k]=nil end end
  for _,q in ipairs(nearby)do
   local v,s=q.v,q.s
   if v.id=='dealer' then specialMarker(v,'Test Drive',s.testDrive);specialMarker(v,'Trade In',s.intake);specialMarker(v,'Handover',s.handoff)end
   if v.id=='beach'and (s.rental or s.water)then specialMarker(v,'Jet Ski Rental',s.rental or s.water)end
   if s.siteMode and s.siteReady then for _,a in ipairs(siteCatalog[v.id]or {})do if placeStructure(v,s,a,now)then return end end end
-  if s.staffEnabled then
+  if s.staffEnabled and openNow[v.id] then
    for i=1,(fps>=28 and 2 or 1)do if placeEmployee(v,s,i,now)then return end end
   end
   if s.furnish then for _,a in ipairs(decorationCatalog[v.id]or {})do if placeFurniture(v,s,a,now)then return end end end
@@ -1344,14 +1344,15 @@ local function tick()
  mapTick(pos)
  for _,v in ipairs(venues)do
   local s=state.venues[v.id];local r=raisedRuntime[v.id]
-  if s.raised and (s.pendingBuild or (s.owned and s.enabled and activeHours(v))) and s.raisedPlan and s.spot and dist(pos,s.spot)<65 then raisedTick(v,s,vh.game_time())
+  if s.raised and (s.pendingBuild or (s.owned and s.enabled)) and s.raisedPlan and s.spot and dist(pos,s.spot)<65 then raisedTick(v,s,vh.game_time())
   elseif r then clearSite(v.id)end
  end
- local nearby={}
+ local nearby,physical,physicalEnabled={},{},{}
  for _,v in ipairs(venues)do
   local s=state.venues[v.id]
-  if s.owned and s.enabled and ready(s) and activeHours(v) and (not s.siteMode or s.siteReady) then local d=dist(pos,s.spot);if d<85 then nearby[#nearby+1]={v=v,s=s,d=d}end end
+  if s.owned and s.enabled and ready(s) and (not s.siteMode or s.siteReady) then local d=dist(pos,s.spot);if d<85 then local q={v=v,s=s,d=d};physical[#physical+1]=q;physicalEnabled[v.id]=true;if activeHours(v)then nearby[#nearby+1]=q end end end
  end
+ table.sort(physical,function(a,b)return a.d<b.d end)
  table.sort(nearby,function(a,b)return a.d<b.d end)
  local enabled={};for _,r in ipairs(nearby)do enabled[r.v.id]=true end
  local now=vh.game_time();local counts={}
@@ -1429,7 +1430,7 @@ local function tick()
   end
  end
  if enabled.dealer then employeeJobs(state.venues.dealer,now);syncDisplay(state.venues.dealer)else for slot in pairs(displays)do clearDisplay(slot)end end
- layoutTick(nearby,enabled,now)
+ layoutTick(physical,physicalEnabled,now,enabled)
  if #guests<crowdBudget() and #nearby>0 then
   -- Balance concurrent nearby venues rather than selecting a single closest one.
   table.sort(nearby,function(a,b)local ca,cb=counts[a.v.id]or 0,counts[b.v.id]or 0;if ca~=cb then return ca<cb end;return a.d<b.d end)
