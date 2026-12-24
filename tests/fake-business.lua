@@ -131,3 +131,23 @@ if saved.venues.disco.siteReady then local saw=false;for _,l in ipairs(logs)do i
 raisedTest=false
 for _,l in ipairs(logs)do assert(not l:find('exception') and not l:find('tick stopped') and not l:find('skipped'),l)end
 print('PASS: seven venue types; >5 guests; continuous visits; independent hours; activity tasks; cars arrive and leave; stock sales and trade-ins; market restocking; hotel reservations; mission cleanup and persistence')
+
+-- One-button build across all seven kinds; blocked and wet sites cost nothing.
+unload();saved={balance=1000000,venues={},earned=0,spent=0,visits=0};run()
+local easy='اشتر وابن هنا تلقائياً | Auto build'
+local repair='بناء تلقائي للمشروع الحالي | Auto repair'
+pos={x=1000,y=0,z=0};blockedSite=true;press(bar,easy);assert(not saved.venues.bar and saved.balance==1000000,'blocked attempt never pays or saves')
+blockedSite=false;swimming=true;press(bar,easy);assert(saved.balance==1000000,'wet site rejected')
+swimming=false
+local list={{club,'club',180000},{bar,'bar',65000},{disco,'disco',140000},{beach,'beach',90000},{dealer,'dealer',160000},{market,'market',55000},{hotel,'hotel',125000}}
+for i,v in ipairs(list)do
+ pos={x=i*1000,y=0,z=0};local before=saved.balance
+ press(v[1],easy);local x=saved.venues[v[2]]
+ assert(x and x.owned and x.enabled and x.siteReady and x.entry and x.exit and x.office,'auto build all '..v[2])
+ assert(saved.balance==before-v[3],'single charge '..v[2])
+end
+assert(saved.venues.dealer.intake and saved.venues.dealer.handoff and saved.venues.dealer.testDrive,'automatic dealer layout')
+assert(saved.venues.hotel.room,'automatic room entrance')
+local before=saved.balance;local old=copy(saved.venues.bar.spot);pos={x=99999,y=0,z=0};press(bar,repair)
+assert(saved.balance==before and saved.venues.bar.spot.x==old.x,'owned location unchanged, no second purchase')
+print('PASS: one-button construction for seven venues, no charge on rejected site, existing ownership retained.')
