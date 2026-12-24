@@ -18,8 +18,9 @@ local function choice(n,opts,default)
 end
 local cfg={capture={},goalWidth=choice(raw.goalWidth,{4,6,8,10,12},6),
  length=choice(raw.length,{60,120,180,300},120),rounds=choice(raw.rounds,{1,3,5},3),
- ai=choice(raw.ai,{0,1,2},0),team=choice(raw.team,{'blue','red'},'blue'),lines=raw.lines~=false}
+ ai=choice(raw.ai,{0,1,2},0),team=choice(raw.team,{'blue','red'},'blue'),lines=raw.lines~=false,auto=raw.auto==true}
 if type(raw.capture)=='table' then for _,k in ipairs({'blue','red','corner1','corner2'})do cfg.capture[k]=G.vec(raw.capture[k]) end end
+if type(raw.previousCapture)=='table' then cfg.previousCapture={};for _,k in ipairs({'blue','red','corner1','corner2'})do cfg.previousCapture[k]=G.vec(raw.previousCapture[k])end end
 local function notice(s)pcall(vh.notify,s)end
 local function log(s)pcall(vh.log,'IBRA Car Football: '..s)end
 local function save()local ok,err=pcall(vh.store.set,'ibra_carball_v1',cfg);if not ok then notice('Storage failure / تعذر الحفظ');log(tostring(err));return false end;return true end
@@ -98,8 +99,142 @@ end
 local function token(s)return session==s and seq==s.token end
 local function guarded(fn)return function(...) local ok,e=pcall(fn,...);if not ok then log(tostring(e));stop('Activity error; stopped / خطأ وتوقف النشاط')end end end
 local function later(fn)vh.after(0,guarded(fn))end
+
+-- Physical lightweight automatic pitch. Goal mouths consist of two grounded,
+-- owned cones each; full-height goal outlines remain visible as overlays.
+local arenaTag='IBRA carball arena'
+local arenaProps={};local buildBusy=false
+local function removeArena(list)
+ for _,e in ipairs(list)do
+  if alive(e) and vh.entity_owner and vh.entity_owner(e)==arenaTag then pcall(vh.delete_entity,e)end
+ end
+end
+local function clearArena()removeArena(arenaProps);arenaProps={}end
+local function ground(q,p,checkSpace)
+ if not vh.buffer then return nil end
+ local z,n,w=vh.buffer(64),vh.buffer(64),vh.buffer(64)
+ if native('MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD',{x=q.x,y=q.y,z=q.z+12},z,n)~=true then return nil end
+ local h,normal=z:f32(0),n:vector(0)
+ if type(h)~='number' or math.abs(h-q.z)>8 or not normal or normal.z<.86 then return nil end
+ local water=native('WATER::GET_WATER_HEIGHT_NO_WAVES',{x=q.x,y=q.y,z=h+4},w)
+ if water==nil or (water==true and w:f32(0)>=h-.15) then return nil end
+ local at={x=q.x,y=q.y,z=h}
+ if checkSpace and native('MISC::IS_POSITION_OCCUPIED',{x=q.x,y=q.y,z=h+1.5},2.0,false,true,true,false,false,p,false)~=false then return nil end
+ return at
+end
+local function arenaRecords(f)
+ local out={}
+ for _,x in ipairs({0,f.L})do
+  for _,side in ipairs({-1,1})do
+   out[#out+1]=G.world(f,x,side*f.goalWidth/2,0)
+  end
+ end
+ for _,x in ipairs({f.xmin,f.xmax})do
+  for _,y in ipairs({f.ymin,f.ymax})do out[#out+1]=G.world(f,x,y,0)end
+ end
+ return out
+end
+local function installArena(f,p)
+ if not vh.entity_owner or not vh.spawn_object or not vh.model_key then return nil end
+ local key,kind=vh.find_model('prop_am_roadcone_01a')
+ if not key or kind~='object'then return nil end
+ local created={}
+ local ok,result=pcall(function()
+  for _,q in ipairs(arenaRecords(f))do
+   local at=ground(q,p,true);if not at then return false end
+   if G.hdist(pos(p),at)<2.5 then return false end
+   local e=vh.spawn_object(key,{x=at.x,y=at.y,z=at.z+.15})
+   if not e then return false end
+   if vh.entity_owner(e,arenaTag)~=true then pcall(vh.delete_entity,e);return false end
+   created[#created+1]=e
+   if vh.model_key(e)~=key or native('OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY',e,true,false)~=true then return false end
+   local _,frozen=native('ENTITY::FREEZE_ENTITY_POSITION',e,true)
+   if not frozen or not alive(e) or nbool('ENTITY::IS_ENTITY_IN_WATER',e)~=false or G.dist(pos(e),at)>2 then return false end
+  end
+  return true
+ end)
+ if not ok or not result then removeArena(created);return nil end
+ return created
+end
+local function arenaReady()
+ if #arenaProps~=8 then return false end
+ for _,e in ipairs(arenaProps)do if not alive(e) or vh.entity_owner(e)~=arenaTag then return false end end
+ return true
+end
+local function restoreArena()
+ if session or not cfg.auto then return notice('لا يوجد ملعب تلقائي قابل للاستعادة / No saved auto field')end
+ if arenaReady()then return notice('الملعب موجود / Arena already built')end
+ local f=field();local p=me()
+ if not f or not free() or currentVehicle() or not G.inBounds(f,pos(p) or {x=0,y=0,z=-10000},10) then return notice('ارجع إلى الملعب وانزل من السيارة / Return on foot')end
+ clearArena()
+ local spawned=installArena(f,p)
+ if not spawned then return notice('المكان مشغول، تعذر إعادة القطع / Arena restore failed')end
+ arenaProps=spawned;mark(f);preview=true;pcall(dd.show,true);refresh()
+ notice('تمت استعادة الملعب و8 قطع حقيقية / Arena restored')
+end
+local function autoBuild()
+ if session or not free()or currentVehicle()then return notice('قف على أرض يابسة مفتوحة وعلى قدميك / Stand in an open area on foot')end
+ if cfg.auto and arenaReady()then return notice('ملعبك موجود. اختر إزالة القطع قبل بناء ملعب جديد / Remove existing arena pieces first')end
+ local p=me();local at=pos(p);if not at then return end
+ clearArena()
+ local heading=native('ENTITY::GET_ENTITY_HEADING',p)or 0
+ local selected,spawned
+ -- Try shorter and longer footprints, eight orientations. Never flatten or
+ -- delete ambient assets. Verify dry ground under the corners, goals and grid.
+ for _,length in ipairs({30,40,24})do
+  local width=math.max(18,cfg.goalWidth+6)
+  for i=0,7 do
+   local h=heading+i*math.pi/4
+   local function point(x,y)
+    return {x=at.x+math.sin(h)*(x+6)+math.cos(h)*y,y=at.y+math.cos(h)*(x+6)-math.sin(h)*y,z=at.z}
+   end
+   local c={blue=ground(point(0,0),p,true),red=ground(point(length,0),p,true),
+    corner1=ground(point(0,-width/2),p,true),corner2=ground(point(length,width/2),p,true)}
+   local f=G.field(c,cfg.goalWidth)
+   if f then
+    local clean=true
+    for _,x in ipairs({0,length/4,length/2,length*3/4,length})do
+     for _,y in ipairs({-width/2,0,width/2})do
+      local q=ground(point(x,y),p,true)
+      if not q or math.abs(q.z-f.a.z)>1.5 then clean=false;break end
+     end
+     if not clean then break end
+    end
+    if clean then spawned=installArena(f,p);if spawned then selected=c;break end end
+   end
+  end
+  if spawned then break end
+ end
+ if not spawned then return notice('ما لكينا مساحة يابسة فارغة تكفي الملعب؛ جرب ساحة مفتوحة / No clear dry pitch found')end
+ local priorCapture,priorAuto,priorBackup=cfg.capture,cfg.auto,cfg.previousCapture
+ cfg.capture=selected;cfg.auto=true;cfg.previousCapture=priorAuto and priorBackup or priorCapture
+ if not save()then
+  removeArena(spawned);cfg.capture=priorCapture;cfg.auto=priorAuto;cfg.previousCapture=priorBackup;return
+ end
+ arenaProps=spawned;local f=field();mark(f);preview=true;pcall(dd.show,true)
+ lastReport='تم بناء ملعب تلقائي: 8 قطع حقيقية / Auto arena built: 8 props'
+ log('LIVE AUTO BUILD: eight owned grounded cone posts placed');notice(lastReport);refresh()
+end
+local function buildAction(fn)
+ if buildBusy or session then return notice('أوقف المباراة أولاً / Stop the match first')end
+ buildBusy=true
+ vh.after(0,function()
+  local ok,err=pcall(fn);buildBusy=false
+  if not ok then log('Auto build error: '..tostring(err));notice('فشل البناء، لم يتم تغيير الحفظ / Auto build failed')end
+ end)
+end
+local function restorePrevious()
+ if session or buildBusy or not cfg.previousCapture then return end
+ local old,oldAuto,oldPrev=cfg.capture,cfg.auto,cfg.previousCapture
+ cfg.capture=oldPrev;cfg.auto=false;cfg.previousCapture=nil
+ if not save()then cfg.capture=old;cfg.auto=oldAuto;cfg.previousCapture=oldPrev;return end
+ clearArena();unmark();preview=false;pcall(dd.show,false);refresh()
+ notice('تم استرجاع تحديد الملعب السابق / Previous field restored')
+end
+
 local function capture(k)
- if session then return notice('Stop match first / أوقف المباراة أولاً')end
+ if session or buildBusy then return notice('Stop match first / أوقف المباراة أولاً')end
+ if cfg.auto then return notice('استرجع الملعب السابق قبل التحديد اليدوي / Restore manual field first')end
  if not free()or currentVehicle()then return notice('Stand on dry ground on foot / قف على أرض يابسة')end
  local p=pos(me());if not p then return end
  local old=cfg.capture[k];cfg.capture[k]=p
@@ -108,6 +243,7 @@ local function capture(k)
  local f=field();if f then mark(f);preview=true;pcall(dd.show,true)end;refresh()
 end
 local function setting(k,v)
+ if buildBusy or (cfg.auto and k=='goalWidth') then notice('احذف القطع واسترجع الملعب السابق لتغيير عرض المرمى / Restore previous field to change goal width');refresh();return end
  if session then notice('Stop match first / أوقف المباراة أولاً');refresh();return end
  local old=cfg[k];cfg[k]=v;if not save()then cfg[k]=old end;refresh()
 end
@@ -186,6 +322,8 @@ local function spawnAI(s)
  if token(s)then kickoff(s,false)end
 end
 local function start()
+ if buildBusy then return notice('البناء جاري / Building')end
+ if cfg.auto and not arenaReady() then return notice('استعد قطع الملعب أولاً / Restore arena first')end
  if session then return notice('Match already active / المباراة قائمة')end
  if not free()then return notice('Free roam only / التجوال الحر فقط')end
  local f,why=field();if not f then return notice('Field incomplete / الملعب غير جاهز: '..why)end
@@ -318,6 +456,12 @@ local function index(v,values)for i,k in ipairs(values)do if k==v then return i 
 refresh=function()
  ROOT:clear();SET:clear()
  local f,why=field()
+ ROOT:action('ابنِ ملعب سيارات هنا | Auto build',function()buildAction(autoBuild)end)
+ if cfg.auto then
+  ROOT:action('استعادة قطع الملعب | Restore arena',function()buildAction(restoreArena)end)
+  ROOT:action('إزالة قطع الملعب | Remove arena pieces',function()if not session and not buildBusy then clearArena();unmark();preview=false;pcall(dd.show,false);refresh()end end)
+  if cfg.previousCapture then ROOT:action('استرجاع الملعب السابق | Restore previous field',restorePrevious)end
+ end
  ROOT:info(f and string.format('Field / الملعب: %.0f m x %.0f m',f.L,f.ymax-f.ymin)or ('Not ready / غير جاهز: '..why))
  ROOT:info(session and ('Round '..session.round..' | '..session.stage)or lastReport)
  ROOT:link('Field and rules / إعداد الملعب والقواعد',SET)
@@ -351,9 +495,10 @@ refresh=function()
 end
 refresh()
 vh.every(125,guarded(tick))
-vh.on('ibra:carball:open',guarded(function()ROOT:open()end))
+vh.on('ibra:carball:open',guarded(function()refresh();ROOT:open()end))
+vh.on('ibra:carball:auto',function()refresh();ROOT:open();buildAction(autoBuild)end)
 vh.on('ibra:arena:active',guarded(function(_,v)if type(v)=='table'and v.id~='carball'and (session or playerCar) then stop('Other arena started / بدأ نشاط آخر')end end))
 vh.on('mission_started',function()if session or playerCar then stop('Mission started / بدأت مهمة')end end)
 vh.on('player_died',function()if session or playerCar then stop('Player died / اللاعب مات')end end)
-vh.on_unload(function()if session or playerCar or #marks>0 then stop('Car Football unloaded / إيقاف المود',true)end end)
-vh.log('IBRA CAR FOOTBALL review loaded; setup and physical calibration required')
+vh.on_unload(function()clearArena();if session or playerCar or #marks>0 then stop('Car Football unloaded / إيقاف المود',true)end end)
+vh.log('IBRA CAR FOOTBALL auto build loaded; physical calibration required')
