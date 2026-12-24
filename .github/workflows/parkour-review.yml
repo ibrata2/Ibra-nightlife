@@ -1,0 +1,18 @@
+name: IBRA Parkour review
+on:
+  push:
+    branches: ['review/ibra-parkour']
+  workflow_dispatch:
+jobs:
+  parkour:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y lua5.4
+      - run: luac5.4 -p scripts/ibra-parkour/main.lua
+      - run: lua5.4 tests/fake-parkour.lua
+      - run: zip -q -r IBRA-Parkour-review.zip scripts/ibra-parkour -x '*/store.json' '*.log'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IBRA-Parkour-review
+          path: IBRA-Parkour-review.zip
