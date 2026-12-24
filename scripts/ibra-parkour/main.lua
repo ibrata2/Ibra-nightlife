@@ -41,13 +41,14 @@ end
 for i=1,MAX_TRACKS do
  local src=type(saved)=='table'and type(saved.tracks)=='table'and saved.tracks[i] or nil
  src=type(src)=='table'and src or {}
- local t={name=type(src.name)=='string' and src.name:sub(1,40)or ('Track '..i),points={},results={}}
+ local t={name=type(src.name)=='string' and src.name:sub(1,40)or ('Track '..i),points={},results={},props={}}
  if type(src.points)=='table' then
   for j=1,math.min(#src.points,MAX_POINTS)do
    local p=point(src.points[j]);if not p or (j>1 and distance(t.points[j-1],p)<5)then break end
    t.points[#t.points+1]=p
   end
  end
+ if type(src.props)=='table'then for j=1,math.min(#src.props,8)do local a=src.props[j];local q=type(a)=='table'and point(a.at);if q and type(a.model)=='string'and (a.model=='prop_am_step_platform_01a'or a.model=='prop_am_trailer_stairs_01a'or a.model=='prop_am_roadcone_01a')then t.props[#t.props+1]={at=q,model=a.model,heading=number(a.heading,-10,10)or 0}end end end
  for _,k in ipairs(keys)do t.results[k]=cleanResults(type(src.results)=='table'and src.results[k])end
  data.tracks[i]=t
 end
@@ -82,6 +83,77 @@ local function routes(t,mode)
  return a
 end
 local state,marker,refresh
+local liveProps={};local autoTag='IBRA Parkour course';local autoBusy=false
+local function clearProps()
+ for _,o in ipairs(liveProps)do if vh.entity_owner and vh.entity_owner(o)==autoTag then pcall(vh.delete_entity,o)end end;liveProps={}
+end
+local function ground(q)
+ if not vh.buffer then return nil end
+ local z,n=vh.buffer(64),vh.buffer(64)
+ if native('MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD',{x=q.x,y=q.y,z=q.z+12},z,n)~=true then return nil end
+ local h,normal=z:f32(0),n:vector(0)
+ if type(h)~='number'or math.abs(h-q.z)>8 or not normal or normal.z<.45 then return nil end
+ return {x=q.x,y=q.y,z=h}
+end
+local function installProp(a,p)
+ local q=ground(a.at);if not q then return nil end
+ if native('MISC::IS_POSITION_OCCUPIED',{x=q.x,y=q.y,z=q.z+1.5},1.4,false,true,true,false,false,p,false)~=false then return nil end
+ local key,kind=vh.find_model(a.model);if not key or kind~='object'then return nil end
+ local o=vh.spawn_object(key,{x=q.x,y=q.y,z=q.z+.15});if not o then return nil end
+ if vh.entity_owner(o,autoTag)~=true then pcall(vh.delete_entity,o);return nil end
+ native('ENTITY::SET_ENTITY_HEADING',o,a.heading)
+ local landed=native('OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY',o,true,false)
+ native('ENTITY::FREEZE_ENTITY_POSITION',o,true)
+ local at=point(native('ENTITY::GET_ENTITY_COORDS',o,true))
+ if landed~=true or not at or distance(at,q)>2 or native('ENTITY::IS_ENTITY_IN_WATER',o)~=false then pcall(vh.delete_entity,o);return nil end
+ return o
+end
+local function restoreCourse()
+ local t=track();if not t.props or #t.props==0 then return true end
+ if #liveProps==#t.props then
+  local all=true;for _,o in ipairs(liveProps)do if native('ENTITY::DOES_ENTITY_EXIST',o)~=true then all=false end end
+  if all then return true end
+ end
+ local p,at=player();if not p or distance(at,t.points[1])>85 then return false end
+ clearProps()
+ for _,a in ipairs(t.props)do local o=installProp(a,p);if not o then clearProps();return false end;liveProps[#liveProps+1]=o end
+ return true
+end
+local function autoBuild()
+ if autoBusy or state then return notify('أوقف الجولة أولاً')end
+ local p,at=player();if not p then return notify('وقف بأرض يابسة وعلى رجليك')end
+ if not vh.find_model or not vh.spawn_object or not vh.entity_owner then return notify('المشغل ما يدعم تركيب العقبات')end
+ local slot=data.slot;if #data.tracks[slot].points>0 then slot=nil;for i,t in ipairs(data.tracks)do if #t.points==0 then slot=i;break end end end
+ if not slot then return notify('كل المسارات محفوظة؛ اختار خانة فارغة حتى ما نمسح نتائجك')end
+ autoBusy=true
+ local heading=native('ENTITY::GET_ENTITY_HEADING',p)or 0
+ local directions={heading,heading+math.pi/2,heading-math.pi/2,heading+math.pi}
+ local selected,records
+ for _,h in ipairs(directions)do
+  local pts,props={},{}
+  local function offset(f,side)return ground({x=at.x+math.sin(h)*f+math.cos(h)*side,y=at.y+math.cos(h)*f-math.sin(h)*side,z=at.z})end
+  for _,f in ipairs({0,12,24,36})do local q=offset(f,0);if not q then break end;pts[#pts+1]={x=q.x,y=q.y,z=q.z+.9}end
+  if #pts==4 then
+   for i,f in ipairs({6,18,30})do
+    local q=offset(f,0);if not q then break end
+    props[#props+1]={at=q,model=i==2 and 'prop_am_trailer_stairs_01a'or'prop_am_step_platform_01a',heading=h}
+   end
+   if #props==3 then
+    local spawned={}
+    for _,a in ipairs(props)do local o=installProp(a,p);if not o then break end;spawned[#spawned+1]=o end
+    if #spawned==3 then selected=pts;records=props;clearProps();liveProps=spawned;break end
+    for _,o in ipairs(spawned)do if vh.entity_owner(o)==autoTag then pcall(vh.delete_entity,o)end end
+   end
+  end
+ end
+ autoBusy=false
+ if not selected then return notify('ما لكينا مساحة 36 متر خالية للعقبات؛ جرب مكان مفتوح')end
+ local oldSlot=data.slot;local old=data.tracks[slot];data.slot=slot;data.mode=1;data.tracks[slot]={name='IBRA Auto Parkour '..slot,points=selected,props=records,results={sprint={},circuit={},skills={}}}
+ if not save()then clearProps();data.tracks[slot]=old;data.slot=oldSlot;return notify('ما تم حفظ الساحة')end
+ refresh();notify('تم تركيب 3 عقبات فعلية و4 نقاط؛ اضغط ابدأ')
+ if vh.log then vh.log('IBRA PARKOUR LIVE: 3 grounded obstacles installed')end
+end
+
 local function unmark()if marker then pcall(vh.marker_remove,marker);marker=nil end end
 local function mark(p)
  unmark()
@@ -130,6 +202,7 @@ local function start()
  local p,a=player();local t=track()
  if not p then return notify('Free roam on foot only / تجوال حر على الأقدام فقط')end
  if #t.points<3 then return notify('Add start, checkpoint and finish / حدد البداية ونقطة عبور والنهاية')end
+ if t.props and #t.props>0 and not restoreCourse()then return notify('ما ظهرت العقبات المحفوظة؛ اقترب من الساحة وجرب')end
  if distance(a,t.points[1])>100 then return notify('Approach the track first / اقترب من المسار أولاً') end
  if data.mode==3 then
   local elevated=false
@@ -195,7 +268,7 @@ local function tick()
 end
 local function capture()
  if state then return notify('Stop the run before editing / أوقف الجولة قبل التعديل')end
- local t=track();local _,a=player()
+ local t=track();if t.props and #t.props>0 then return notify('اختر مسار فارغ للتعديل اليدوي؛ الساحة التلقائية محفوظة')end;local _,a=player()
  if not a then return notify('Stand on a dry route on foot / قف على طريق يابس مشياً')end
  if #t.points>=MAX_POINTS then return notify('Maximum 20 points / الحد 20 نقطة')end
  if #t.points>0 and distance(a,t.points[#t.points])<5 then return notify('Keep points at least 5m apart / اترك 5 أمتار بين النقاط')end
@@ -211,7 +284,9 @@ refresh=function()
  root:info(t.name..' • '..#t.points..' points / نقاط')
  local choices={};for i,x in ipairs(data.tracks)do choices[i]=x.name end
  if not state then
-  root:choice('Select track / اختر المسار',choices,data.slot,function(i)data.slot=i;save();refresh()end)
+  root:choice('Select track / اختر المسار',choices,data.slot,function(i)clearProps();data.slot=i;save();refresh()end)
+  root:action('ابن ساحة باركور هنا | Auto build',function()vh.after(0,function()local ok,err=pcall(autoBuild);if not ok then autoBusy=false;notify('ما تم التركيب؛ جرب مكان مفتوح');if vh.log then vh.log('IBRA PARKOUR construction error: '..tostring(err))end end end)end)
+  if t.props and #t.props>0 then root:action('إظهار العقبات | Restore course',function()vh.after(0,function()if restoreCourse()then notify('العقبات جاهزة')else notify('اقترب من الساحة أو اختار موقع ثاني')end end)end)end
   root:choice('Mode / النمط',modes,data.mode,function(i)data.mode=i;save();refresh()end)
   root:toggle('Optional NPC rival (sprint/circuit) / منافس اختياري',data.rival,function(on)data.rival=on;save()end)
   root:action('Start / ابدأ',start)
@@ -230,7 +305,7 @@ refresh=function()
  end)
  edit:action('Add current player position / أضف موقع اللاعب الحالي',capture)
  edit:action('Undo last point / حذف آخر نقطة',function()
-  if not state and #t.points>0 then table.remove(t.points);for _,k in ipairs(keys)do t.results[k]={}end;save();refresh()end
+  if not state and #t.points>0 and #t.props==0 then table.remove(t.points);for _,k in ipairs(keys)do t.results[k]={}end;save();refresh()end
  end)
  for i,q in ipairs(t.points)do
   edit:info(('%02d %s %.1f, %.1f, %.1f'):format(i,i==1 and 'START / بداية' or i==#t.points and 'FINISH / نهاية' or 'CP / نقطة',q.x,q.y,q.z))
@@ -248,4 +323,4 @@ vh.on('ibra:arena:active',function(_,v)if type(v)=='table'and v.id~='parkour'and
 vh.every(150,function()
  if state then local ok,err=pcall(tick);if not ok then if vh.log then vh.log('IBRA PARKOUR: '..tostring(err))end;stop('Run cancelled / ألغيت الجولة')end end
 end)
-vh.on_unload(function()stop()end)
+vh.on_unload(function()stop();clearProps()end)
