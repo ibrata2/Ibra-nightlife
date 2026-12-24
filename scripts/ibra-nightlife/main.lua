@@ -1,6 +1,7 @@
 -- IBRA NIGHTLIFE - story-mode only; tested against an offline stand-in, not the live game.
 -- Uses public ViceHook 0.31.0 Lua API. Never replaces game files or writes game saves.
 local npc = require('npc')
+local Wallet = require('ibra_wallet')
 local venues = {
  {id='club',name='Nightclub / الملهى',mapName='IBRA Nightclub',ar='الملهى الليلي',colour='purple',cost=180000,ticket=75,open=19,close=5},
  {id='bar',name='Bar / البار',mapName='IBRA Bar',ar='البار',colour='orange',cost=65000,ticket=28,open=12,close=3},
@@ -29,6 +30,8 @@ for _,v in ipairs(venues) do
  if type(r)~='table' then r={} end
  state.venues[v.id]={owned=r.owned==true,enabled=r.enabled==true,entry=vec(r.entry),spot=vec(r.spot),water=vec(r.water),ticket=number(r.ticket,v.ticket,0,500),dress=number(r.dress,1,1,6),income=number(r.income,0,0,1000000000),visits=number(r.visits,0,0,1000000000)}
 end
+local savedWallet;if type(raw)=='table' then savedWallet=raw.wallet end
+state.wallet=Wallet.restore(savedWallet)
 local function save() local ok,err=pcall(vh.store.set,'business_v1',state); if not ok then vh.log('IBRA storage error: '..tostring(err)); return false end; return true end
 local function notify(s) pcall(vh.notify,s) end
 local function call(n,...) local ok,v=pcall(vh.native,n,...); if ok then return v end; vh.log('IBRA native skipped: '..n); return nil end
@@ -105,6 +108,7 @@ local root=vh.page('IBRA NIGHTLIFE | مشاريع إبرا')
 local pages={}; for _,v in ipairs(venues) do pages[v.id]=vh.page(v.name) end
 local settings=vh.page('Settings / الإعدادات')
 local refresh
+local wallet=Wallet.new(vh,state,save,{clock=vh.game_time,safe=safe,notify=notify,refresh=function() if refresh then refresh() end end})
 local function action(fn) return function(...) local ok,err=pcall(fn,...); if not ok then vh.log('IBRA action: '..tostring(err)); notify('IBRA: action failed; check log') end end end
 local function capture(v,key)
  if not safe() then return notify('Free roam only / التجوال الحر فقط') end
@@ -118,19 +122,23 @@ local function capture(v,key)
  clean(); s[key]=pos; nearBy[v.id]=nil; save(); local visible=marker(v,true); refresh(); notify('تم حفظ موقع '..v.ar..(visible and (' — '..v.mapName..' على الخريطة') or ' — العلامة بانتظار تحميل الخريطة'))
 end
 local function ready(s) return s.entry and s.spot and dist(s.entry,s.spot)>=2 and dist(s.entry,s.spot)<=35 end
-local function buy(v)
+local function buy(v,openAfter)
  local s=state.venues[v.id]; if s.owned then return end
  if not ready(s) then return notify('حدد المدخل ومكان النشاط أولاً') end
+ if wallet:linked() then if not wallet:buy(v.id,v.cost,openAfter) then notify('IBRA Wallet: '..wallet:status()) end;return end
  if state.balance<v.cost then return notify('رصيد المشروع غير كافي') end
- state.balance=state.balance-v.cost;state.spent=state.spent+v.cost;s.owned=true;s.enabled=false; save();marker(v);refresh();notify('Purchased / تم الشراء من حساب المود')
+ state.balance=state.balance-v.cost;state.spent=state.spent+v.cost;s.owned=true;s.enabled=openAfter==true; save();marker(v);refresh();notify('Purchased / تم الشراء من حساب المود')
 end
 local function setOpen(v,on)
  local s=state.venues[v.id]; if on and (not s.owned or not ready(s)) then notify('Buy and configure first'); refresh();return end
  s.enabled=on; if not on then clean() end;save();refresh();notify(on and 'Open / مفتوح خلال الدوام' or 'Closed / مغلق')
 end
 refresh=function()
- root:clear(); root:info('Business account / رصيد المشروع: $'..state.balance);root:info('Revenue $'..state.earned..' | Guests '..state.visits)
- root:info('Independent account / الحساب منفصل عن فلوس القصة')
+ root:clear(); if not wallet:linked() then root:info('Business account / رصيد المشروع: $'..state.balance) end;root:info('Revenue $'..state.earned..' | Guests '..state.visits)
+ if wallet:linked() then
+  root:info('Game wallet / فلوس اللعبة: '..wallet:status());root:info('Legacy balance / رصيد تاريخي غير محوّل: $'..state.balance)
+  root:info('Linked receipts $'..state.wallet.linkedEarned..' | Linked purchases $'..state.wallet.linkedSpent)
+ else root:info('Independent account / الحساب منفصل عن فلوس القصة') end
  for _,v in ipairs(venues) do root:link(v.name..(state.venues[v.id].owned and ' [Owned]' or ''),pages[v.id]) end
  root:link('Settings / الإعدادات',settings)
  root:action('Refresh / تحديث',action(refresh))
@@ -143,6 +151,7 @@ refresh=function()
   page:action('Set customer area here / حدد مكان الزبائن',action(function() capture(v,'spot') end))
   if v.id=='beach' then page:action('Set water point (swim) / حدد نقطة السباحة',action(function() capture(v,'water') end)) end
   page:action('Buy / شراء',action(function() buy(v) end))
+  page:action('Buy and open / شراء وفتح',action(function() buy(v,true) end))
   page:toggle('Open / فتح المشروع',s.enabled,action(function(on) setOpen(v,on) end))
   page:choice('Admission / سعر الدخول',{'Free','$25','$50','$75','$100','$150'},({[0]=1,[25]=2,[50]=3,[75]=4,[100]=5,[150]=6})[s.ticket] or 3,action(function(i) s.ticket=({0,25,50,75,100,150})[i] or v.ticket;save();refresh() end))
   page:choice('Dress code / ملابس الزبائن',{'Auto','Casual / عادي','Formal / رسمي','Nightlife / سهر','Swimwear / مايوه','Naturist / بالغين فقط'},s.dress,action(function(i) s.dress=number(i,1,1,6);clean();save();refresh() end))
@@ -153,6 +162,9 @@ refresh=function()
  settings:toggle('Iraqi voices / الأصوات العراقية',state.voices,action(function(on) state.voices=on;if not on and audioId then pcall(vh.audio.stop,audioId);audioId=nil end;save();refresh() end))
  settings:choice('Max guests / الحد الأقصى للزبائن',{'1','2','3','4','5'},state.cap,action(function(i) state.cap=i;clean();save();refresh() end))
  settings:info('Default: 3 NPCs; suitable for testing on 4 GB VRAM')
+ settings:info('Wallet mode / الحساب: '..wallet:status())
+ settings:action('Link future payments to game wallet / اربط المدفوعات القادمة بفلوس اللعبة',action(function() wallet:enable();refresh() end))
+ settings:action('Check game wallet / فحص رصيد اللعبة',action(function() wallet:probe();refresh() end))
 end
 refresh()
 local models={
@@ -193,6 +205,7 @@ local function addGuest(v,s)
 end
 local function tick()
  if closing or suspended or not safe() then clean();return end
+ wallet:tick()
  local pos=position(me());if not pos then clean();return end
  mapTick(pos)
  local pick,pickState,best=nil,nil,65
@@ -205,8 +218,14 @@ local function tick()
    if not g.arrived and not g.swimmer and dist(g.who:pos(),s.spot)<2.5 then g.arrived=now;g.dance=(g.id=='club' or g.id=='disco');sound(v.id..g.voice,g.who:pos()) end
    if g.dance and vh.anim then local ok,why=vh.anim.play(g.who.ped,danceDict,'base',{loop=true});if ok or why~='loading' then g.dance=false end end
    if g.arrived and not g.paid and now-g.arrived>=10000 then
-    g.paid=true;state.balance=state.balance+s.ticket;state.earned=state.earned+s.ticket;s.income=s.income+s.ticket;s.visits=s.visits+1;state.visits=state.visits+1;save()
-    notify('إبرا: +$'..s.ticket..' من زبون '..v.ar)
+    if wallet:linked() then
+     -- A queued payment is marked for this customer once, even before its result.
+     -- If bridge is absent/busy, do not credit the historical account as fallback.
+     g.paid=(s.ticket==0 and wallet:freeVisit(v.id)) or (s.ticket>0 and wallet:earn(v.id,s.ticket)) or false
+    else
+     g.paid=true;state.balance=state.balance+s.ticket;state.earned=state.earned+s.ticket;s.income=s.income+s.ticket;s.visits=s.visits+1;state.visits=state.visits+1;save()
+     notify('إبرا: +$'..s.ticket..' من زبون '..v.ar)
+    end
    end
    if g.arrived and now-g.arrived>45000 then sound('bye'..(g.female and 2 or 1),g.who:pos());g.who:remove();table.remove(guests,i) end
   end

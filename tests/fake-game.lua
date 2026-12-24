@@ -18,6 +18,7 @@ package.preload.npc=function()return{spawn=function(m,at,opts)
  function w:alive()return self.aliveFlag end;function w:pos()return self.where end;function w:remove()self.aliveFlag=false;return true end
  function w:go(p,o)self.where=copy(p);moves=moves+1;if self.on_arrive then self.on_arrive(self) end;return true end
  return w end}end
+package.preload.ibra_wallet=function()return assert(loadfile('scripts/ibra-nightlife/ibra_wallet.lua'))()end
 local function run()assert(loadfile('scripts/ibra-nightlife/main.lua'))()end
 local function press(p,label,...)assert(pages[p],p);local fn=pages[p].items[label];assert(fn,label);fn(...)end
 local club='Nightclub / الملهى';local beach='Private beach / الشاطئ';local cfg='Settings / الإعدادات'

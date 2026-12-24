@@ -1,0 +1,45 @@
+# Feature branch review build only; not a release workflow.
+name: Nightlife wallet bridge review build
+on:
+  push:
+    branches: ['review/wallet-bridge']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lua-mocks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y lua5.4
+      - run: lua5.4 tests/wallet-client.lua && lua5.4 tests/fake-game.lua
+  windows-x64:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: 0x000NULL/vicehook
+          ref: d6e64257c222e4eeddc9bcbf4688bb62fdeec48a
+          path: .vicehook-031-sdk
+          persist-credentials: false
+      - shell: pwsh
+        run: |
+          $sdk = Join-Path $env:GITHUB_WORKSPACE '.vicehook-031-sdk/template/SDK'
+          $lib = Join-Path $sdk 'lib/ViceHook.lib'
+          cmake -S wallet-bridge -B build-wallet -A x64 "-DVICEHOOK_SDK=$sdk" "-DVICEHOOK_LIB=$lib"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-wallet --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-wallet -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hash = Get-FileHash 'build-wallet/Release/IbraNightlifeWallet.asi' -Algorithm SHA256
+          $hash | Format-List
+          $hash.Hash.ToLower() | Set-Content 'build-wallet/Release/IbraNightlifeWallet.asi.sha256.txt'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ibra-nightlife-wallet-review-only
+          path: |
+            build-wallet/Release/IbraNightlifeWallet.asi
+            build-wallet/Release/IbraNightlifeWallet.asi.sha256.txt
+          if-no-files-found: error
