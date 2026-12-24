@@ -8,6 +8,7 @@ local playerCar,online,busy=2,false,false
 local pages,events,timers,marks,notices,drives,emits={}, {}, {}, {}, {}, {}, {}
 local saved={}
 local spawnCars,spawnPeds=0,0
+local blocked=false;local badLanding=false;local coneCount=0
 local function nextid()seq=seq+1;return seq end
 local function page(title)
  local p={title=title,rows={}}
@@ -27,6 +28,12 @@ vh={
   if n=='PLAYER::PLAYER_PED_ID'then return 1 end
   if n=='ENTITY::DOES_ENTITY_EXIST'then return entities[a]~=nil end
   if n=='ENTITY::IS_ENTITY_DEAD'then return false end
+  if n=='ENTITY::IS_ENTITY_IN_WATER'then return false end
+  if n=='ENTITY::GET_ENTITY_HEADING'then return 0 end
+  if n=='MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD'then b.height=0;c.normal={z=1};return true end
+  if n=='MISC::IS_POSITION_OCCUPIED'then return blocked end
+  if n=='OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY'then if badLanding then return false end;entities[a].pos.z=0;return true end
+  if n=='ENTITY::FREEZE_ENTITY_POSITION'then return end
   if n=='ENTITY::GET_ENTITY_COORDS'then return cp(entities[a]and entities[a].pos)end
   if n=='PED::GET_VEHICLE_PED_IS_USING'then return a==1 and playerCar or nil end
   if n=='VEHICLE::GET_PED_IN_VEHICLE_SEAT'then return entities[a]and entities[a].driver end
@@ -39,7 +46,9 @@ vh={
  marker_add=function(p,style)assert(style=='objective');local i=nextid();marks[i]=cp(p);return i end,
  marker_remove=function(i)marks[i]=nil end,marker_name=function()end,marker_colour=function()end,
  text_label=function()return true end,text_label_clear=function()end,
- find_model=function(n)return n end,
+ buffer=function()return{f32=function(self)return self.height end,vector=function(self)return self.normal end}end,
+ find_model=function(n)return n,n=='prop_am_roadcone_01a'and'object'or nil end,
+ spawn_object=function(k,p)local id=nextid();entities[id]={pos=cp(p),type='cone'};coneCount=coneCount+1;return id end,
  spawn_vehicle=function(k,p,h)local id=nextid();entities[id]={pos=cp(p),type='car'};spawnCars=spawnCars+1;return id end,
  spawn_ped=function(k,p,h)local id=nextid();entities[id]={pos=cp(p),type='ped'};spawnPeds=spawnPeds+1;return id end,
  entity_owner=function(e,o)if not entities[e]then return nil end;if o~=nil then entities[e].owner=o;return true end;return entities[e].owner end,
@@ -135,3 +144,27 @@ move(0);act(R,'Join race');advance(10);playerCar=nil;advance(100);assert(countOw
 -- Reload must remove only owned entities and not mutate the game save.
 move(0);act(R,'Join race');advance(10);event('unload');assert(countOwned()==0 and entities[1]and entities[2]and entities[99])
 print('PASS: routing/menu/persistence, sprint/circuit/slalom, actual nav.drive entrypoint, ownership cleanup, shared-arena/mission/offline guards and timed leaderboard')
+
+-- Hub action builds each mode's own arena and preserves manual routes.
+pages={};events={};timers={};dofile(script)
+local old=cp(saved.racing_v1.tracks)
+local oldScores=#saved.racing_v1.scores
+local function autoCount()local n=0;for _,e in pairs(entities)do if e.owner=='IBRA Racing arena'then n=n+1 end end;return n end
+for mode=1,3 do
+ act(R,'Mode',mode);move(0,0);event('ibra:racing:auto');advance(10)
+ local area=saved.racing_v1.autoTracks[mode][1]
+ assert(area and area.auto and #area.cones>=3 and autoCount()==#area.cones)
+ assert(#area.cp>=(mode==3 and 3 or 1))
+ assert(saved.racing_v1.tracks[mode].revision==old[mode].revision and #saved.racing_v1.scores==oldScores)
+ if mode==2 then assert(area.start.x==area.finish.x and area.start.y==area.finish.y)end
+end
+act(R,'Mode',1);move(100,100);blocked=true;event('ibra:racing:auto');advance(10)
+assert(#saved.racing_v1.autoTracks[1]==1 and autoCount()==0)
+blocked=false;badLanding=true;event('ibra:racing:auto');advance(10)
+assert(#saved.racing_v1.autoTracks[1]==1 and autoCount()==0)
+badLanding=false;event('ibra:racing:auto');advance(10);assert(#saved.racing_v1.autoTracks[1]==2)
+event('unload');assert(autoCount()==0 and entities[99])
+pages={};events={};timers={};dofile(script)
+assert(row(R,'بناء حلبة').fn and row(R,'الحلبات المحفوظة').choice==3)
+event('unload')
+print('PASS: hub automatic sprint/circuit/slalom with physical cones, blocked and failed placement rollback, independent save slots and reload')

@@ -7,7 +7,7 @@ local MAX_LEG=240
 local MAX_TOTAL=1200
 local MAX_RACERS=2
 local OWNER='IBRA RACING entities'
-local state={mode=1,npcs=1,tracks={},scores={}}
+local state={mode=1,npcs=1,tracks={},scores={},autoTracks={},autoSelected={}}
 local function num(v,default,lo,hi)
  if type(v)~='number' or v~=v or v==math.huge or v==-math.huge then return default end
  return math.max(lo,math.min(hi,math.floor(v)))
@@ -24,7 +24,7 @@ local function dist(a,b)
  return math.sqrt((a.x-b.x)^2+(a.y-b.y)^2+(a.z-b.z)^2)
 end
 local function track()
- return state.tracks[state.mode]
+ return state.autoTracks[state.mode][state.autoSelected[state.mode]] or state.tracks[state.mode]
 end
 local raw=vh.store.get('racing_v1',{})
 if type(raw)~='table' then raw={} end
@@ -35,6 +35,20 @@ for i=1,3 do
  local x={start=vec(t.start),finish=vec(t.finish),cp={},revision=num(t.revision,1,1,100000000)}
  if type(t.cp)=='table' then for j=1,MAX_CP do local p=vec(t.cp[j]);if not p then break end;x.cp[#x.cp+1]=p end end
  state.tracks[i]=x
+ state.autoTracks[i]={}
+ local group=type(raw.autoTracks)=='table' and raw.autoTracks[i] or {}
+ if type(group)=='table' then
+  for j=1,math.min(#group,5) do
+   local a=group[j]
+   if type(a)=='table' and vec(a.start) and vec(a.finish) then
+    local c={start=vec(a.start),finish=vec(a.finish),cp={},cones={},revision=num(a.revision,50000000+j,50000000,100000000),offroad=a.offroad==true,auto=true}
+    if type(a.cp)=='table' then for k=1,math.min(#a.cp,MAX_CP) do local q=vec(a.cp[k]);if not q then break end;c.cp[#c.cp+1]=q end end
+    if type(a.cones)=='table' then for k=1,math.min(#a.cones,8) do local q=vec(a.cones[k]);if not q then break end;c.cones[#c.cones+1]=q end end
+    if #c.cp>0 and #c.cones>=2 then state.autoTracks[i][#state.autoTracks[i]+1]=c end
+   end
+  end
+ end
+ state.autoSelected[i]=num(type(raw.autoSelected)=='table' and raw.autoSelected[i],0,0,#state.autoTracks[i])
 end
 if type(raw.scores)=='table' then
  for i=1,math.min(#raw.scores,30) do
@@ -110,7 +124,7 @@ local function route(t,mode)
 end
 local function mutate(fn)
  if race then return note('Cancel race first / ألغ السباق أولاً') end
- local t=track();local old={start=t.start,finish=t.finish,cp={},revision=t.revision}
+ local t=track();if t.auto then return note('اختار المسار اليدوي لتعديله؛ الحلبة التلقائية محفوظة') end;local old={start=t.start,finish=t.finish,cp={},revision=t.revision}
  for _,p in ipairs(t.cp) do old.cp[#old.cp+1]=p end
  if fn(t)==false then return end
  t.revision=t.revision+1
@@ -143,6 +157,119 @@ end
 local function deleteOwned(e)
  if owned(e) then pcall(vh.delete_entity,e) end
 end
+-- Automatic track builder: saved independently; physical, owned, ground-placed cones.
+local courseTag='IBRA Racing arena';local courseProps={};local courseTrack=nil;local building=false
+local pending={}
+local function removeCourse(list)
+ for _,o in ipairs(list or {}) do if vh.entity_owner and vh.entity_owner(o)==courseTag then pcall(vh.delete_entity,o)end end
+end
+local function clearCourse()removeCourse(courseProps);courseProps={};courseTrack=nil end
+local function ground(q,p,clear)
+ if not vh.buffer then return nil end
+ local z,n=vh.buffer(64),vh.buffer(64)
+ if call('MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD',{x=q.x,y=q.y,z=q.z+12},z,n)~=true then return nil end
+ local h,normal=z:f32(0),n:vector(0)
+ if type(h)~='number'or h~=h or math.abs(h-q.z)>5 or not normal or normal.z<.65 then return nil end
+ local point={x=q.x,y=q.y,z=h}
+ if clear and call('MISC::IS_POSITION_OCCUPIED',{x=q.x,y=q.y,z=h+1.35},clear,false,true,true,false,false,p,false)~=false then return nil end
+ return point
+end
+local function roadGround(q,p)
+ local ok,road=pcall(nav.road,q,6)
+ if not ok or type(road)~='table' or not vec(road.pos) or dist(q,road.pos)>6 then return nil end
+ return ground(road.pos,p,1.8)
+end
+local function coneAt(q,p)
+ local a=ground(q,p,.8);if not a then return nil end
+ local key,kind=vh.find_model('prop_am_roadcone_01a');if not key or kind~='object'then return nil end
+ local o=vh.spawn_object(key,{x=a.x,y=a.y,z=a.z+.15});if not o then return nil end
+ if vh.entity_owner(o,courseTag)~=true then pcall(vh.delete_entity,o);return nil end
+ local landed=call('OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY',o,true,false)
+ call('ENTITY::FREEZE_ENTITY_POSITION',o,true)
+ if landed~=true or not validEntity(o) or dist(position(o),a)>2 or call('ENTITY::IS_ENTITY_IN_WATER',o)~=false then pcall(vh.delete_entity,o);return nil end
+ return o,a
+end
+local function installCourse(t,p)
+ if courseTrack==t and #courseProps==#t.cones then
+  local ok=true;for _,o in ipairs(courseProps)do if not validEntity(o) then ok=false end end
+  if ok then return true end
+ end
+ clearCourse()
+ for _,q in ipairs(t.cones)do local o=coneAt(q,p);if not o then clearCourse();return false end;courseProps[#courseProps+1]=o end
+ courseTrack=t;return true
+end
+local function autoBuild()
+ if race then return note('ألغ السباق الحالي أولاً')end
+ if not free() then return note('البناء متاح بالتجوال الحر فقط')end
+ local p=call('PLAYER::PLAYER_PED_ID');local here=position(p)
+ if not here or call('ENTITY::IS_ENTITY_IN_WATER',p)~=false then return note('اختار أرض يابسة ومفتوحة')end
+ if not vh.find_model or not vh.spawn_object or not vh.entity_owner or not vh.buffer then return note('المشغل لا يدعم بناء الحلبة')end
+ local mode=state.mode;local group=state.autoTracks[mode];if #group>=5 then return note('عندك خمس حلبات محفوظة؛ اختار واحدة من القائمة')end
+ local heading=call('ENTITY::GET_ENTITY_HEADING',p)or 0
+ local patterns=mode==1 and {{0,0},{30,0},{60,0},{90,0}} or mode==2 and {{0,0},{35,0},{35,28},{0,28},{0,0}} or {{0,0},{20,8},{40,-8},{60,8},{80,0}}
+ for _,scale in ipairs({1,.8})do
+  for _,delta in ipairs({0,math.pi/2,-math.pi/2,math.pi})do
+   for _,offroad in ipairs(mode==3 and {true,false} or {false,true})do
+    if not free() then return note('توقف البناء بسبب تغير وضع اللعب')end
+    vh.wait(30)
+    local h=heading+delta;local pts={};local fwd,side={x=math.sin(h),y=math.cos(h)},{x=math.cos(h),y=-math.sin(h)}
+    for _,v in ipairs(patterns)do
+     local q={x=here.x+fwd.x*(v[1]*scale+8)+side.x*v[2]*scale,y=here.y+fwd.y*(v[1]*scale+8)+side.y*v[2]*scale,z=here.z}
+     local a=offroad and ground(q,p,1.8) or (not offroad and roadGround(q,p))
+     if not a then break end
+     pts[#pts+1]=a
+    end
+    if #pts==#patterns then
+     local t={start=pts[1],finish=pts[#pts],cp={},cones={},auto=true,offroad=offroad,revision=50000000+#group+1}
+     for i=2,#pts-1 do t.cp[#t.cp+1]=pts[i]end
+     local valid=route(t,mode)~=nil
+     if valid then for i=2,#pts do
+      local a,b=pts[i-1],pts[i];local count=math.ceil(dist(a,b)/10)
+      for j=1,count-1 do
+       local k=j/count;local q={x=a.x+(b.x-a.x)*k,y=a.y+(b.y-a.y)*k,z=a.z+(b.z-a.z)*k}
+       local sampled=offroad and ground(q,p,1.8) or (not offroad and roadGround(q,p))
+       if not sampled or math.abs(sampled.z-q.z)>3 then valid=false;break end
+      end
+      if not valid then break end
+     end end
+     if valid then
+      local props={};pending=props
+      for i,a in ipairs(pts) do
+       if i<#pts or mode~=2 then
+        local b=pts[i+1]or pts[i-1];local dx,dy=b.x-a.x,b.y-a.y;local len=math.sqrt(dx*dx+dy*dy)
+        local o,q
+        if len>1 then for _,sgn in ipairs({1,-1})do
+         local desired={x=a.x-dy*4*sgn/len,y=a.y+dx*4*sgn/len,z=a.z}
+         if dist(here,desired)>3 then o,q=coneAt(desired,p);if o then break end end
+        end end
+        if not o then valid=false;break end
+        props[#props+1]=o;t.cones[#t.cones+1]=q
+       end
+      end
+      if valid and #props>=3 and state.mode==mode and free() then
+       local previous=state.autoSelected[mode];group[#group+1]=t;state.autoSelected[mode]=#group
+       if not save() then group[#group]=nil;state.autoSelected[mode]=previous;removeCourse(props);pending={};return note('فشل حفظ الحلبة')end
+       clearCourse();courseProps=props;courseTrack=t;pending={};setMarker(t.start,'IBRA race start');refresh()
+       vh.log('IBRA RACING LIVE: auto arena '..modeNames[mode]..' '..#props..' grounded cones; '..#t.cp..' gates')
+       return note('تم بناء حلبة السباق وحفظها؛ توجّه للبداية واضغط دخول السباق')
+      end
+      removeCourse(props);pending={}
+     end
+    end
+   end
+  end
+ end
+ note('ما لكينا مسار واضح وآمن؛ جرب ساحة مفتوحة أو طريق مستقيم')
+end
+local function requestAuto()
+ if building or race then return note('انتظر أو ألغ السباق الجاري')end
+ building=true
+ vh.after(0,function()
+  local ok,err=pcall(autoBuild);building=false
+  if not ok then removeCourse(pending);pending={};vh.log('IBRA RACING auto error: '..tostring(err));note('تعذر بناء الحلبة')end
+ end)
+end
+
 local function cleanup(r)
  if r.timer then pcall(vh.cancel,r.timer);r.timer=nil end
  for _,a in ipairs(r.npcs) do
@@ -211,7 +338,7 @@ local function npcTrip(r,a)
  if race~=r or a.status~='going' then return end
  if a.index>#r.legs then a.ms=math.max(1,vh.game_time()-r.startTime);a.status='Finished';a.trip=nil;return end
  local point=r.legs[a.index]
- local opts={radius=radius(r.mode)-1,height=4,speed=r.mode==3 and 9 or 20,retries=1,stuck_ms=12000,timeout_ms=45000,offroad=r.mode==3,
+ local opts={radius=radius(r.mode)-1,height=4,speed=r.mode==3 and 9 or 20,retries=1,stuck_ms=12000,timeout_ms=45000,offroad=r.offroad==true or r.mode==3,
   on_end=function(trip,status,why)
    if race~=r or a.status~='going' then return end
    a.trip=nil
@@ -293,6 +420,10 @@ local function spawnGrid(r)
   -- Behind and to the side of the start; refuse any projected slot that overlaps another entrant.
   local desired={x=r.origin.x-sx*9-sy*side*5,y=r.origin.y-sy*9+sx*side*5,z=r.origin.z}
   local ok,road=pcall(nav.road,desired,6)
+  if r.offroad then
+   local q=ground(desired,r.ped,2.4)
+   if q then ok=true;road={pos=q,heading=math.atan(sx,sy)} end
+  end
   if ok and type(road)=='table' and vec(road.pos) and type(road.heading)=='number' and dist(road.pos,r.origin)>=7 and dist(road.pos,desired)<=7 then
    local overlap=false
    for _,slot in ipairs(slots) do if dist(slot,road.pos)<7 then overlap=true end end
@@ -328,7 +459,7 @@ local function spawnGrid(r)
  note('Ready: 3 seconds / استعد: ثلاث ثوان')
 end
 local function start()
- if race then return note('Race already active / سباق جارٍ') end
+ if race or building then return note('Race already active / سباق جارٍ أو بناء') end
  if not free() then return note('Free roam offline only / تجوال حر دون اتصال فقط') end
  local p=call('PLAYER::PLAYER_PED_ID');local car=driverCar(p)
  if not car then return note('Enter driver seat first / اجلس خلف المقود أولاً') end
@@ -337,7 +468,8 @@ local function start()
  local at=position(car)
  if dist(at,t.start)>12 then setMarker(t.start,'IBRA race start');return note('Drive to start marker / قد إلى علامة البداية') end
  if not vh.entity_owner then return note('ViceHook 0.31 required / الإصدار 0.31 مطلوب') end
- local r={mode=state.mode,revision=t.revision,ped=p,car=car,origin=t.start,legs=legs,requested=state.npcs,npcs={},player={index=1,status='going'},phase='grid'}
+ if t.auto and not installCourse(t,p) then return note('الحلبة المحفوظة لم تظهر؛ اقترب وجرب إعادة إظهارها') end
+ local r={mode=state.mode,offroad=t.offroad==true,revision=t.revision,ped=p,car=car,origin=t.start,legs=legs,requested=state.npcs,npcs={},player={index=1,status='going'},phase='grid'}
  race=r;emit('ibra:arena:active')
  local ok,hud=pcall(require,'hudkit')
  if ok and hud and hud.label then local good,piece=pcall(hud.label,'IBRA RACING',{at='top center'});if good then r.hud=piece end end
@@ -353,10 +485,26 @@ local function start()
 end
 refresh=function()
  root:clear();edit:clear();board:clear();result:clear()
+ root:action('بناء حلبة سباق تلقائياً هنا | Auto build',requestAuto)
  root:info('Story mode only / فردي فقط')
+ local choices={'المسار اليدوي المحفوظ'}
+ for i,t in ipairs(state.autoTracks[state.mode])do choices[#choices+1]='حلبة تلقائية '..i..' | '..#t.cones..' cones' end
+ if #choices>1 then
+  root:choice('الحلبات المحفوظة | Saved arenas',choices,state.autoSelected[state.mode]+1,function(i)
+   if race or building then return refresh()end
+   local old=state.autoSelected[state.mode];state.autoSelected[state.mode]=num(i,1,1,#choices)-1
+   if not save()then state.autoSelected[state.mode]=old end;clearCourse();clearMarker();refresh()
+  end)
+  if track().auto then root:action('إظهار الحلبة المحفوظة | Restore arena',function()
+   if race or building then return end
+   local t=track();local p=call('PLAYER::PLAYER_PED_ID')
+   if not free()or dist(position(p),t.start)>110 then return note('اقترب من الحلبة أولاً')end
+   vh.after(0,function()if installCourse(t,p)then setMarker(t.start,'IBRA race start');note('تم إظهار الحلبة')else note('تعذر تركيب الحلبة هنا')end end)
+  end)end
+ end
  root:choice('Mode / نمط السباق',modes,state.mode,function(i)
-  if race then return refresh() end
-  local old=state.mode;state.mode=num(i,1,1,3);if not save() then state.mode=old end;clearMarker();refresh()
+  if race or building then return refresh() end
+  clearCourse();local old=state.mode;state.mode=num(i,1,1,3);if not save() then state.mode=old end;clearMarker();refresh()
  end)
  root:choice('NPC opponents / المنافسون',{'1 (low VRAM / خفيف)','2 (max / الحد)'},state.npcs,function(i)
   if race then return refresh() end
@@ -389,13 +537,15 @@ refresh=function()
  result:info(lastResult.reason or 'No race yet / لم تبدأ سباقاً')
  for i,z in ipairs(lastResult) do result:info(('%d. %s: %s'):format(i,z.name,z.ms and ('%.2f s'):format(z.ms/1000) or z.status)) end
 end
-vh.on('ibra:racing:open',function()root:open()end)
+vh.on('ibra:racing:open',function()refresh();root:open()end)
+vh.on('ibra:racing:auto',function()refresh();root:open();requestAuto()end)
 vh.on('ibra:arena:active',function(_,v)if type(v)=='table' and v.id~='racing' then stop('Another activity started / بدأ نشاط آخر',true)end end)
 vh.on('mission_started',function()stop('Story mission started / بدأت مهمة القصة',true)end)
 vh.on('player_died',function()stop('Player died / توفي اللاعب',true)end)
 vh.on_unload(function()
  local r=race;race=nil
  if r then cleanup(r);emit('ibra:arena:ended')else clearMarker()end
+ clearCourse();removeCourse(pending);pending={}
 end)
 refresh()
 vh.log('IBRA Racing loaded; story only, menu and open-event ready')
