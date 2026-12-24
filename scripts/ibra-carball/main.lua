@@ -18,7 +18,14 @@ local function choice(n,opts,default)
 end
 local cfg={capture={},goalWidth=choice(raw.goalWidth,{4,6,8,10,12},6),
  length=choice(raw.length,{60,120,180,300},120),rounds=choice(raw.rounds,{1,3,5},3),
- ai=choice(raw.ai,{0,1,2},0),team=choice(raw.team,{'blue','red'},'blue'),lines=raw.lines~=false,auto=raw.auto==true,enclosure=raw.enclosure==true,arenaSize=choice(raw.arenaSize,{1,2,3},1),previousGoalWidth=choice(raw.previousGoalWidth,{4,6,8,10,12},nil)}
+ ai=choice(raw.ai,{0,1,2},0),team=choice(raw.team,{'blue','red'},'blue'),lines=raw.lines~=false,auto=raw.auto==true,enclosure=raw.enclosure==true,arenaSize=choice(raw.arenaSize,{1,2,3},1),previousGoalWidth=type(raw.previousGoalWidth)=='number'and raw.previousGoalWidth>=4 and raw.previousGoalWidth<=12 and raw.previousGoalWidth or nil}
+if raw.enclosure==true and type(raw.goalWidth)=='number'and raw.goalWidth>=4 and raw.goalWidth<=12 then cfg.goalWidth=raw.goalWidth end
+if raw.enclosure==true and type(raw.enclosureSpec)=='table'then
+ local e=raw.enclosureSpec
+ if type(e.depth)=='number'and type(e.gate)=='number'and type(e.span)=='number'and type(e.name)=='string'then
+  cfg.enclosureSpec={depth=e.depth,gate=e.gate,span=e.span,name=e.name}
+ end
+end
 if type(raw.capture)=='table' then for _,k in ipairs({'blue','red','corner1','corner2'})do cfg.capture[k]=G.vec(raw.capture[k]) end end
 if type(raw.previousCapture)=='table' then cfg.previousCapture={};for _,k in ipairs({'blue','red','corner1','corner2'})do cfg.previousCapture[k]=G.vec(raw.previousCapture[k])end end
 local function notice(s)pcall(vh.notify,s)end
@@ -178,7 +185,7 @@ local function dimensionHint(e)
  if span<.2 or span>40 then return nil end
  return span
 end
-local function calibrate(f,p)
+local function calibrate(f,p,nominal,saved)
  local at=ground(G.world(f,f.L/2,0,0),p,true)
  if not at or G.hdist(pos(p),at)<3 then return nil,'calibration spot occupied' end
  local h=math.atan(f.ux,f.uy)
@@ -186,7 +193,7 @@ local function calibrate(f,p)
  for _,name in ipairs(wallNames)do
   if not canBuild(p,f)then return nil,'player moved or entered a mission' end
   local key,kind=vh.find_model(name)
-  if key and kind=='object'then
+  if key and kind=='object'and(not saved or saved.name==name)then
    for _,offset in ipairs({0,math.pi/2})do
     local e=spawnFence(key,at,h+offset)
     if e then
@@ -206,9 +213,22 @@ local function calibrate(f,p)
        end
       end
       local span=2*(math.min(ends[1],ends[2])-.15)
-      local plan,why=A.plan(f,span)
+      -- Reject offset pivots or oversized models that would create overlapping
+      -- stacks despite our measured conservative span.
+      local symmetric=math.abs(ends[1]-ends[2])<=.5 and not across(e,at,f.ux,f.uy,-ends[1]-.5,.8) and not across(e,at,f.ux,f.uy,ends[2]+.5,.8)
+      local fit,plan,why
+      if symmetric and saved then
+       if span>=saved.span and span-saved.span<=.2 then
+        span=saved.span
+        fit={length=f.L,width=f.ymax-f.ymin,goal=f.goalWidth,depth=saved.depth,gate=saved.gate}
+       end
+      elseif symmetric and nominal then fit,why=A.fit(nominal,span)end
+      if fit then
+       local v={xmin=0,xmax=fit.length,ymin=-fit.width/2,ymax=fit.width/2,L=fit.length,goalWidth=fit.goal}
+       plan,why=A.plan(saved and f or v,span,fit.depth,fit.gate)
+      end
       if plan then
-       best={name=name,key=key,offset=offset,span=span,count=#plan}
+       best={name=name,key=key,offset=offset,span=span,count=#plan,fit=fit}
        log(('Verified fence %s, grounded height sample 1.65m, collision span %.2fm, %d panels'):format(name,span,#plan))
       else log(('Fence %s sampled %.2fm: %s'):format(name,span,tostring(why)))end
      end
@@ -221,11 +241,24 @@ local function calibrate(f,p)
  end
  return nil,'no tall collision-proven fence can fit this size within 64 panels'
 end
-local function installArena(f,p)
+local function installArena(f,p,nominal,saved)
  if not nativeReady()then return nil,'physical model or ray API unavailable' end
- local wall,why=calibrate(f,p)
+ local wall,why=calibrate(f,p,nominal,saved)
  if not wall then clearPending();return nil,why end
- local plan,reason=A.plan(f,wall.span)
+ local c
+ if not saved then
+  local fit=wall.fit;c={blue=ground(G.world(f,0,0,0),p,true),red=ground(G.world(f,fit.length,0,0),p,true),
+   corner1=ground(G.world(f,0,-fit.width/2,0),p,true),corner2=ground(G.world(f,fit.length,fit.width/2,0),p,true)}
+  f=G.field(c,fit.goal)
+  if not f then return nil,'fitted pitch ground unavailable' end
+  for _,x in ipairs({0,f.L/4,f.L/2,f.L*3/4,f.L})do
+   for _,y in ipairs({f.ymin,f.ymin/2,0,f.ymax/2,f.ymax})do
+    local q=ground(G.world(f,x,y,0),p,true)
+    if not q or math.abs(q.z-f.a.z)>1.5 then return nil,'fitted pitch surface obstructed or uneven' end
+   end
+  end
+ end
+ local plan,reason=A.plan(f,wall.span,wall.fit.depth,wall.fit.gate)
  if not plan then return nil,reason end
  -- Preflight every segment before placing any permanent piece, including
  -- end points. Adjacent calibrated pieces intentionally overlap <=.18m.
@@ -251,7 +284,7 @@ local function installArena(f,p)
   vh.wait(20)
  end
  local done=pendingProps;pendingProps={}
- return done,wall
+ return done,wall,c
 end
 local function arenaReady()
  if arenaExpected==0 or #arenaProps~=arenaExpected then return false end
@@ -261,11 +294,11 @@ end
 local function restoreArena()
  if session or not cfg.auto then return notice('لا يوجد ملعب تلقائي قابل للاستعادة / No saved auto field')end
  if arenaReady()then return notice('الملعب موجود / Arena already built')end
- if not cfg.enclosure then return notice('هذا ملعب قديم؛ اختر بناء الحلبة الجديدة / Build new enclosed arena')end
+ if not cfg.enclosure or not cfg.enclosureSpec then return notice('هذا ملعب قديم؛ اختر بناء الحلبة الجديدة / Build new enclosed arena')end
  local f=field();local p=me()
  if not f or not free() or currentVehicle() or not G.inBounds(f,pos(p) or {x=0,y=0,z=-10000},20) then return notice('ارجع إلى الملعب وانزل من السيارة / Return on foot')end
  clearArena()
- local spawned,why=installArena(f,p)
+ local spawned,why=installArena(f,p,nil,cfg.enclosureSpec)
  if not spawned then log('Restore rejected: '..tostring(why));return notice('تعذر بناء السياج؛ اختَر موقعاً خالياً / Arena restore failed')end
  arenaProps=spawned;arenaExpected=#spawned;mark(f);preview=true;pcall(dd.show,true);refresh()
  notice(('تمت استعادة الملعب و%d قطعة سياج حقيقية / Arena restored'):format(#spawned))
@@ -299,8 +332,8 @@ local function autoBuild()
     if not clean then break end
    end
    if clean then
-    spawned,wall=installArena(f,p)
-    if spawned then selected=c;break end
+    spawned,wall,selected=installArena(f,p,sizes[cfg.arenaSize])
+    if spawned then break end
     rejected=tostring(wall)
     -- A supported model/geometry is independent of site orientation: stop on
     -- API/model/count failure rather than stream objects repeatedly.
@@ -310,16 +343,17 @@ local function autoBuild()
   vh.wait(20)
  end
  if not spawned then clearPending();log('Enclosure build rejected: '..rejected);return notice('تعذر بناء حلبة بهذا الحجم؛ جرّب مساحة يابسة أوسع أو تصغير الحجم / No verified enclosure')end
- local priorCapture,priorAuto,priorBackup,priorGoal,priorPreviousGoal,priorEnclosure,priorLines=cfg.capture,cfg.auto,cfg.previousCapture,cfg.goalWidth,cfg.previousGoalWidth,cfg.enclosure,cfg.lines
- cfg.capture=selected;cfg.auto=true;cfg.enclosure=true;cfg.goalWidth=goal;cfg.lines=true
+ local priorCapture,priorAuto,priorBackup,priorGoal,priorPreviousGoal,priorEnclosure,priorLines,priorSpec=cfg.capture,cfg.auto,cfg.previousCapture,cfg.goalWidth,cfg.previousGoalWidth,cfg.enclosure,cfg.lines,cfg.enclosureSpec
+ cfg.capture=selected;cfg.auto=true;cfg.enclosure=true;cfg.goalWidth=wall.fit.goal;cfg.lines=true
+ cfg.enclosureSpec={name=wall.name,span=wall.span,depth=wall.fit.depth,gate=wall.fit.gate}
  cfg.previousCapture=priorAuto and priorBackup or priorCapture
  cfg.previousGoalWidth=priorAuto and priorPreviousGoal or priorGoal
  if not save()then
-  removeArena(spawned);cfg.capture=priorCapture;cfg.auto=priorAuto;cfg.previousCapture=priorBackup;cfg.goalWidth=priorGoal;cfg.previousGoalWidth=priorPreviousGoal;cfg.enclosure=priorEnclosure;cfg.lines=priorLines;return
+  removeArena(spawned);cfg.capture=priorCapture;cfg.auto=priorAuto;cfg.previousCapture=priorBackup;cfg.goalWidth=priorGoal;cfg.previousGoalWidth=priorPreviousGoal;cfg.enclosure=priorEnclosure;cfg.lines=priorLines;cfg.enclosureSpec=priorSpec;return
  end
  arenaProps=spawned;arenaExpected=#spawned;local f=field();mark(f);preview=true;pcall(dd.show,true)
- lastReport=('تم بناء حلبة %dm × %dm، %d سياج مثبت / Physical arena built'):format(length,width,#spawned)
- log(('LIVE ENCLOSURE: %dx%dm, %d grounded collision-proven panels, %s, goal pockets and entrance'):format(length,width,#spawned,wall.name))
+ lastReport=('تم بناء حلبة %.1fm × %.1fm، %d سياج مثبت / Physical arena built'):format(f.L,f.ymax-f.ymin,#spawned)
+ log(('LIVE ENCLOSURE: %.1fx%.1fm, %d grounded collision-proven panels, %s, goal pockets and entrance'):format(f.L,f.ymax-f.ymin,#spawned,wall.name))
  notice(lastReport);refresh()
 end
 local function buildAction(fn)
@@ -332,10 +366,10 @@ local function buildAction(fn)
 end
 local function restorePrevious()
  if session or buildBusy or not cfg.previousCapture then return end
- local old,oldAuto,oldPrev,oldEnclosure,oldGoal,oldPrevGoal=cfg.capture,cfg.auto,cfg.previousCapture,cfg.enclosure,cfg.goalWidth,cfg.previousGoalWidth
- cfg.capture=oldPrev;cfg.auto=false;cfg.enclosure=false;cfg.previousCapture=nil
+ local old,oldAuto,oldPrev,oldEnclosure,oldGoal,oldPrevGoal,oldSpec=cfg.capture,cfg.auto,cfg.previousCapture,cfg.enclosure,cfg.goalWidth,cfg.previousGoalWidth,cfg.enclosureSpec
+ cfg.capture=oldPrev;cfg.auto=false;cfg.enclosure=false;cfg.previousCapture=nil;cfg.enclosureSpec=nil
  cfg.goalWidth=oldPrevGoal or oldGoal;cfg.previousGoalWidth=nil
- if not save()then cfg.capture=old;cfg.auto=oldAuto;cfg.previousCapture=oldPrev;cfg.enclosure=oldEnclosure;cfg.goalWidth=oldGoal;cfg.previousGoalWidth=oldPrevGoal;return end
+ if not save()then cfg.capture=old;cfg.auto=oldAuto;cfg.previousCapture=oldPrev;cfg.enclosure=oldEnclosure;cfg.goalWidth=oldGoal;cfg.previousGoalWidth=oldPrevGoal;cfg.enclosureSpec=oldSpec;return end
  clearArena();unmark();preview=false;pcall(dd.show,false);refresh()
  notice('تم استرجاع تحديد الملعب السابق / Previous field restored')
 end
@@ -540,7 +574,8 @@ local function fieldDraw(f)
   dd.line(a,b,g.col,0.003);dd.line(a,topA,g.col,0.003);dd.line(b,topB,g.col,0.003);dd.line(topA,topB,g.col,0.003)
   dd.text(G.world(f,g.x,0,3.4),g.label,g.col,0.02)
   if cfg.enclosure then
-   local back=g.x==0 and -8 or f.L+8
+   local depth=cfg.enclosureSpec and cfg.enclosureSpec.depth or 8
+   local back=g.x==0 and -depth or f.L+depth
    dd.line(a,G.world(f,back,-h,.12),g.col,.002);dd.line(b,G.world(f,back,h,.12),g.col,.002)
    dd.line(G.world(f,back,-h,.12),G.world(f,back,h,.12),g.col,.002)
   end
@@ -570,7 +605,7 @@ refresh=function()
  ROOT:clear();SET:clear()
  local f,why=field()
  ROOT:action('ابنِ حلبة كرة سيارات كبيرة | Build enclosed arena',function()buildAction(autoBuild)end)
- ROOT:choice('حجم الحلبة | Arena size',{'44 × 24m (Standard)','64 × 34m (Large)','80 × 44m (XL)'},cfg.arenaSize,function(i)if not session and not buildBusy then local old=cfg.arenaSize;cfg.arenaSize=choice(i,{1,2,3},1);if not save()then cfg.arenaSize=old end;refresh()end end)
+ ROOT:choice('حجم الحلبة | Arena size',{'~44 × 24m (Standard)','~64 × 34m (Large)','~80 × 44m (XL)'},cfg.arenaSize,function(i)if not session and not buildBusy then local old=cfg.arenaSize;cfg.arenaSize=choice(i,{1,2,3},1);if not save()then cfg.arenaSize=old end;refresh()end end)
  ROOT:info('جدران من سياج اللعبة ومواقع مرمى حقيقية؛ أرض الموقع الحالية، والخطوط مرئية فقط / Physical fences, existing surface, visible lines')
  if cfg.auto then
   ROOT:action('استعادة قطع الملعب | Restore arena',function()buildAction(restoreArena)end)

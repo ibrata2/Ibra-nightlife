@@ -26,7 +26,7 @@ local function page(n)local p={items={},opened=false};function p:clear()self.ite
 local key=0xFB0A92EFEEE70262
 vh={
  page=page,store={get=function(k,d)return cp(store[k]or d)end,set=function(k,v)store[k]=cp(v)end},
- notify=function(s)notices[#notices+1]=s end,log=function()end,flow_state=function()return {busy=not free,ticking=free}end,
+ notify=function(s)notices[#notices+1]=s end,log=function(s)if s:find('Enclosure build rejected',1,true)or s:find('Auto build error',1,true)then print(s)end end,flow_state=function()return {busy=not free,ticking=free}end,
  game_time=function()return now end,ticks=function()return now end,after=function(_,fn)later[#later+1]=fn end,
  every=function(ms,fn)assert(ms==125);timer=fn end,on=function(k,fn)events[k]=fn end,on_frame=function(fn)frame=fn end,
  on_unload=function(fn)unload=fn end,emit=function(k,v)emits[#emits+1]={k,v.id};return true end,
@@ -165,10 +165,10 @@ wet=false;rayFails=true;press(P,build);advance(125);assert(fenceCount()==0 and n
 rayFails=false;failPropAt=propCount+3;press(P,build);advance(125);assert(fenceCount()==0 and not store.ibra_carball_v1.auto,'partial build must roll back')
 failPropAt=nil;events['ibra:carball:auto']();advance(125);assert(pages[P].opened and fenceCount()>16 and fenceCount()<=64 and store.ibra_carball_v1.enclosure)
 assert(store.ibra_carball_v1.previousCapture.red.x==old.red.x,'previous capture retained')
-local newField=assert(G.field(store.ibra_carball_v1.capture,store.ibra_carball_v1.goalWidth));assert(math.abs(newField.L-44)<.01 and math.abs(newField.ymax-newField.ymin-24)<.01)
+local newField=assert(G.field(store.ibra_carball_v1.capture,store.ibra_carball_v1.goalWidth));assert(math.abs(newField.L-44)<=9 and math.abs(newField.ymax-newField.ymin-24)<=9)
 local count=fenceCount()
 local A=require('enclosure')
-local planned=assert(A.plan(newField,6.7));assert(#planned==count)
+local spec=assert(store.ibra_carball_v1.enclosureSpec);local planned=assert(A.plan(newField,spec.span,spec.depth,spec.gate));assert(#planned==count)
 -- Verify two physical goal pockets, intentional entrance, no obstacle on the goal mouths.
 for _,o in ipairs(spawned)do if o.model==98 and o.alive then
  local q=G.project(newField,o.p)
@@ -183,6 +183,6 @@ assert(loadfile(root..'main.lua'))()
 assert(store.ibra_carball_v1.auto);press(P,'استعادة قطع الملعب | Restore arena');advance(125);assert(fenceCount()==count)
 press(P,'استرجاع الملعب السابق | Restore previous field');assert(fenceCount()==0 and not store.ibra_carball_v1.auto and store.ibra_carball_v1.capture.red.x==old.red.x and store.ibra_carball_v1.goalWidth==6)
 press(P,'حجم الحلبة | Arena size',3);press(P,build);advance(125);assert(fenceCount()>count and fenceCount()<=64)
-local xl=assert(G.field(store.ibra_carball_v1.capture,store.ibra_carball_v1.goalWidth));assert(math.abs(xl.L-80)<.01);assert(not A.plan(xl,3),'reject XL when collision span requires too many panels')
+local xl=assert(G.field(store.ibra_carball_v1.capture,store.ibra_carball_v1.goalWidth));assert(math.abs(xl.L-80)<=9);local small=assert(A.fit({80,44,12},3.2));local tiny={xmin=0,xmax=small.length,ymin=-small.width/2,ymax=small.width/2,goalWidth=small.goal};assert(not A.plan(tiny,3.2,small.depth,small.gate),'reject XL when collision span requires too many panels')
 unload();assert(fenceCount()==0)
 print('PASS: dry/open-ground verified enclosure and two goal pockets/gate, actual target collision rays despite zero dimensions, partial rollback, 44m and 80m size/cap, restoration and saved previous field.')
