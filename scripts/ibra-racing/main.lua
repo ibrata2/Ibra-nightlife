@@ -234,6 +234,7 @@ local function coneAt(q,p)
  return placeRacePiece('prop_am_roadcone_01a',q,0,p,false)
 end
 local function clearRacewayLine(pts,p)
+ p=driverCar(p) or p -- Ignore the player's own parked car when restoring at the start.
  for i=2,#pts do
   local a,b=pts[i-1],pts[i];local n=math.ceil(dist(a,b)/8)
   for j=0,n do

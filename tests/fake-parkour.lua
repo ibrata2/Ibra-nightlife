@@ -1,4 +1,5 @@
-local now=0;local at={x=0,y=0,z=0};local currentPed=1;local free=true;local inCar=false;local online=false;local markers={};local nextid=0;local saved={};local events={};local pages={};local issued={};local pending={};local timer,unload;local notices={};local rival,goal;local navState='going';local removeCount=0;local props={};local block=false;local liveLog=false
+package.path='scripts/ibra-parkour/?.lua;'..package.path
+local now=0;local at={x=0,y=0,z=0};local currentPed=1;local free=true;local inCar=false;local online=false;local markers={};local nextid=0;local saved={};local events={};local pages={};local issued={};local pending={};local timer,unload;local notices={};local rival,goal;local navState='going';local removeCount=0;local props={};local block=false;local liveLog=false;local disableCollision=false;local rays={};local raySeq=0
 local function copy(x)if type(x)~='table'then return x end local c={} for k,v in pairs(x)do c[k]=copy(v)end return c end
 local function page(n)local p={items={},infoLines={}};pages[n]=p
  function p:clear()self.items={};self.infoLines={}end
@@ -18,7 +19,26 @@ vh={page=page,game_time=function()return now end,
   if n=='MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD'then a[2].f=a[1].z-12;a[3].v={x=0,y=0,z=1};return true end
   if n=='MISC::IS_POSITION_OCCUPIED'then return block end
   if n=='OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY'then return true end
-  if n=='ENTITY::SET_ENTITY_HEADING'or n=='ENTITY::FREEZE_ENTITY_POSITION'then return end
+  if n=='ENTITY::SET_ENTITY_HEADING'then a[1].heading=a[2];return end
+  if n=='ENTITY::FREEZE_ENTITY_POSITION'then return end
+  if n=='SHAPETEST::START_SHAPE_TEST_LOS_PROBE'then raySeq=raySeq+1;rays[raySeq]={a[1],a[2]};return raySeq end
+  if n=='SHAPETEST::GET_SHAPE_TEST_RESULT'then
+   local seg=rays[a[1]];local start,finish=seg[1],seg[2];local best,bestAt,bestT=nil,nil,2
+   for _,o in ipairs(props)do if not o.deleted and not disableCollision then
+    local w,l,h=1.8,1.8,1.1
+    if o.model:find('floor',1,true)then w,l,h=6,8,.2 elseif o.model:find('fencetech',1,true)then w,l,h=4,.18,2 end
+    if math.abs((o.heading or 0)-math.pi/2)<.1 then w,l=l,w end
+    local bounds={{o.at.x-w/2,o.at.x+w/2},{o.at.y-l/2,o.at.y+l/2},{o.at.z-.1,o.at.z+h}}
+    local t0,t1=0,1
+    for i,k in ipairs({'x','y','z'})do
+     local delta=finish[k]-start[k]
+     if math.abs(delta)<.0001 then if start[k]<bounds[i][1]or start[k]>bounds[i][2]then t0=2;break end
+     else local u,v=(bounds[i][1]-start[k])/delta,(bounds[i][2]-start[k])/delta;if u>v then u,v=v,u end;t0=math.max(t0,u);t1=math.min(t1,v)end
+    end
+    if t0<=t1 and t0<bestT then best,bestT=o,t0;bestAt={x=start.x+(finish.x-start.x)*t0,y=start.y+(finish.y-start.y)*t0,z=start.z+(finish.z-start.z)*t0}end
+   end end
+   a[2].f=best and 1 or 0;a[3].v=bestAt;a[5].ent=best;return 2
+  end
   if n=='PLAYER::PLAYER_PED_ID'then return currentPed end
   if n=='PLAYER::IS_PLAYER_ONLINE'then return online end
   if n=='ENTITY::DOES_ENTITY_EXIST'then return true end
@@ -27,8 +47,8 @@ vh={page=page,game_time=function()return now end,
   if n=='ENTITY::GET_ENTITY_COORDS'then return type(a[1])=='table'and copy(a[1].at)or copy(at)end
   error('Unexpected native: '..n)
  end,
- buffer=function()return {f=0,v={x=0,y=0,z=0},f32=function(self)return self.f end,vector=function(self)return self.v end}end,
- find_model=function(n)return n,'object'end,
+ buffer=function()return {f=0,v={x=0,y=0,z=0},f32=function(self)return self.f end,i32=function(self)return self.f end,entity=function(self)return self.ent end,vector=function(self)return self.v end}end,
+ native_id=function()return 1 end,wait=function()end,find_model=function(n)return n,'object'end,
  spawn_object=function(n,q)local o={model=n,at=copy(q)};props[#props+1]=o;return o end,
  entity_owner=function(o,tag)if tag then o.tag=tag;return true end;return o.tag end,
  delete_entity=function(o)o.deleted=true;return true end,
@@ -98,7 +118,8 @@ print('IBRA PARKOUR mock: checkpoints, 3D altitude, circuit, rival failures/arri
 -- Real course auto-build is transactional; old route and times are retained.
 dofile('scripts/ibra-parkour/main.lua')
 pos(100);block=true;press(R,'بناء ساحة باركور تلقائياً هنا | Auto build');pending[#pending]();assert(#saved.parkour_v1.tracks[2].points==0)
-block=false;events['ibra:parkour:auto']();assert(pages[R].opened);pending[#pending]();local a=saved.parkour_v1.tracks[2];assert(#a.points==4 and #a.props==3 and liveLog);assert(#slot().results.sprint==2,'old route retained')
-local n=0;for _,o in ipairs(props)do if not o.deleted then n=n+1 end end;assert(n==3,'three physically spawned obstacle entities')
+block=false;disableCollision=true;events['ibra:parkour:auto']();pending[#pending]();assert(#saved.parkour_v1.tracks[2].points==0,'no fake collision');for _,o in ipairs(props)do assert(o.deleted,'failed construction rollback')end
+disableCollision=false;events['ibra:parkour:auto']();assert(pages[R].opened);pending[#pending]();local a=saved.parkour_v1.tracks[2];assert(#a.points==6 and a.arena and liveLog,notices[#notices]);assert(#slot().results.sprint==2,'old route retained')
+local n=0;for _,o in ipairs(props)do if not o.deleted then n=n+1 end end;assert(n>=24 and n<=48,'bounded physical enclosure '..n)
 unload();for _,o in ipairs(props)do assert(o.deleted,'own props cleaned')end
-print('PASS: one-button parkour construction, three grounded props, existing track preserved.')
+print('PASS: enclosed parkour floor/walls/obstacle ray validation, rollback, existing track preserved.')

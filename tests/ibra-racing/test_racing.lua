@@ -8,7 +8,7 @@ local playerCar,online,busy=2,false,false
 local pages,events,timers,marks,notices,drives,emits={}, {}, {}, {}, {}, {}, {}
 local saved={}
 local spawnCars,spawnPeds=0,0
-local blocked=false;local badLanding=false;local noRoad=false;local coneCount=0
+local blocked=false;local badLanding=false;local noRoad=false;local checkingIgnore=false;local coneCount=0
 local function nextid()repeat seq=seq+1 until not entities[seq];return seq end
 local function page(title)
  local p={title=title,rows={}}
@@ -31,7 +31,7 @@ vh={
   if n=='ENTITY::IS_ENTITY_IN_WATER'then return false end
   if n=='ENTITY::GET_ENTITY_HEADING'then return 0 end
   if n=='MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD'then b.height=0;c.normal={z=1};return true end
-  if n=='MISC::IS_POSITION_OCCUPIED'then return blocked end
+  if n=='MISC::IS_POSITION_OCCUPIED'then return blocked or (checkingIgnore and b==2.2 and select(8,...)~=2) end
   if n=='OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY'then if badLanding then return false end;entities[a].pos.z=0;return true end
   if n=='ENTITY::FREEZE_ENTITY_POSITION'then return end
   if n=='ENTITY::GET_ENTITY_COORDS'then return cp(entities[a]and entities[a].pos)end
@@ -174,7 +174,9 @@ badLanding=false;event('ibra:racing:auto');advance(10);assert(#saved.racing_v1.a
 event('unload');assert(autoCount()==0 and entities[99])
 pages={};events={};timers={};dofile(script)
 assert(row(R,'بناء حلبة').fn and row(R,'الحلبات المحفوظة').choice==3)
-event('unload')
+local newest=saved.racing_v1.autoTracks[1][2];move(newest.start.x,newest.start.y);checkingIgnore=true
+act(R,'إظهار الحلبة');advance(10);assert(autoCount()==#newest.raceway,'own driver car must not block restore')
+checkingIgnore=false;event('unload')
 -- Old cone arena survives the new version and its original restore action still works.
 local original=cp(saved.racing_v1.autoTracks[1][1])
 original.raceway=nil;original.cones={point(4,8),point(4,38),point(4,68),point(4,98)};original.revision=50000003

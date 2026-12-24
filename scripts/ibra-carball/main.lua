@@ -18,7 +18,7 @@ local function choice(n,opts,default)
 end
 local cfg={capture={},goalWidth=choice(raw.goalWidth,{4,6,8,10,12},6),
  length=choice(raw.length,{60,120,180,300},120),rounds=choice(raw.rounds,{1,3,5},3),
- ai=choice(raw.ai,{0,1,2},0),team=choice(raw.team,{'blue','red'},'blue'),lines=raw.lines~=false,auto=raw.auto==true}
+ ai=choice(raw.ai,{0,1,2},0),team=choice(raw.team,{'blue','red'},'blue'),lines=raw.lines~=false,auto=raw.auto==true,enclosure=raw.enclosure==true,arenaSize=choice(raw.arenaSize,{1,2,3},1),previousGoalWidth=choice(raw.previousGoalWidth,{4,6,8,10,12},nil)}
 if type(raw.capture)=='table' then for _,k in ipairs({'blue','red','corner1','corner2'})do cfg.capture[k]=G.vec(raw.capture[k]) end end
 if type(raw.previousCapture)=='table' then cfg.previousCapture={};for _,k in ipairs({'blue','red','corner1','corner2'})do cfg.previousCapture[k]=G.vec(raw.previousCapture[k])end end
 local function notice(s)pcall(vh.notify,s)end
@@ -100,16 +100,21 @@ local function token(s)return session==s and seq==s.token end
 local function guarded(fn)return function(...) local ok,e=pcall(fn,...);if not ok then log(tostring(e));stop('Activity error; stopped / خطأ وتوقف النشاط')end end end
 local function later(fn)vh.after(0,guarded(fn))end
 
--- Physical lightweight automatic pitch. Goal mouths consist of two grounded,
--- owned cones each; full-height goal outlines remain visible as overlays.
+-- Measured physical enclosure built from supported game objects, not custom mesh.
+local A=require('enclosure')
 local arenaTag='IBRA carball arena'
-local arenaProps={};local buildBusy=false
+local wallNames={'prop_am_fence_wire_tennis_01a','prop_am_fence_wire_tennis_01b',
+ 'prop_am_fence_tennis_01a','prop_am_fencetech_raceway_01_4m',
+ 'prop_am_fence_chainlink_01a','prop_am_fence_chainlink_01b','prop_am_fence_chainlink_01c'}
+local sizes={{44,24,8},{64,34,10},{80,44,12}}
+local arenaProps,pendingProps={},{};local arenaExpected=0;local buildBusy=false;local disposed=false
 local function removeArena(list)
  for _,e in ipairs(list)do
   if alive(e) and vh.entity_owner and vh.entity_owner(e)==arenaTag then pcall(vh.delete_entity,e)end
  end
 end
-local function clearArena()removeArena(arenaProps);arenaProps={}end
+local function clearArena()removeArena(arenaProps);arenaProps={};arenaExpected=0 end
+local function clearPending()removeArena(pendingProps);pendingProps={}end
 local function ground(q,p,checkSpace)
  if not vh.buffer then return nil end
  local z,n,w=vh.buffer(64),vh.buffer(64),vh.buffer(64)
@@ -122,112 +127,215 @@ local function ground(q,p,checkSpace)
  if checkSpace and native('MISC::IS_POSITION_OCCUPIED',{x=q.x,y=q.y,z=h+1.5},2.0,false,true,true,false,false,p,false)~=false then return nil end
  return at
 end
-local function arenaRecords(f)
- local out={}
- for _,x in ipairs({0,f.L})do
-  for _,side in ipairs({-1,1})do
-   out[#out+1]=G.world(f,x,side*f.goalWidth/2,0)
+local function nativeReady()
+ return vh.entity_owner and vh.spawn_object and vh.model_key and vh.find_model and vh.buffer and vh.wait
+end
+local function canBuild(p,f)
+ return not disposed and free() and me()==p and G.hdist(pos(p),f.a)<120 and not currentVehicle()
+end
+local function spawnFence(key,at,h)
+ local e=vh.spawn_object(key,{x=at.x,y=at.y,z=at.z+.15})
+ if not e then return nil end
+ if vh.entity_owner(e,arenaTag)~=true then pcall(vh.delete_entity,e);return nil end
+ pendingProps[#pendingProps+1]=e
+ if disposed or vh.model_key(e)~=key then return nil end
+ local _,headingOK=native('ENTITY::SET_ENTITY_HEADING',e,h)
+ local grounded=native('OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY',e,true,false)
+ local _,frozen=native('ENTITY::FREEZE_ENTITY_POSITION',e,true)
+ local _,collision=native('ENTITY::SET_ENTITY_COLLISION',e,true,true,false)
+ local actual=pos(e)
+ if not headingOK or grounded~=true or not frozen or not collision or not actual or G.hdist(actual,at)>.45 or math.abs(actual.z-at.z)>3 or nbool('ENTITY::IS_ENTITY_IN_WATER',e)~=false or nbool('ENTITY::GET_ENTITY_COLLISION_DISABLED',e)~=false then return nil end
+ return e
+end
+-- Actual collision ray perpendicular to intended fence axis. Require the hit
+-- entity itself, not terrain, nearby buildings or model names. Ground datum is
+-- independent from model pivot height. All samples are at explicit positions.
+local function across(e,at,ux,uy,off,height)
+ local x,y=at.x+ux*off,at.y+uy*off;local vx,vy=-uy,ux
+ local hit,impact,normal,found=vh.buffer(64),vh.buffer(64),vh.buffer(64),vh.buffer(64)
+ local id=native('SHAPETEST::START_SHAPE_TEST_LOS_PROBE',{x=x+vx*3,y=y+vy*3,z=at.z+height},{x=x-vx*3,y=y-vy*3,z=at.z+height},17,me(),7)
+ if type(id)~='number'or id==0 then return false end
+ for _=1,8 do
+  local status=native('SHAPETEST::GET_SHAPE_TEST_RESULT',id,hit,impact,normal,found,true)
+  if status==2 then
+   local point=G.vec(impact:vector(0))
+   return hit:i32(0)~=0 and found:entity(0)==e and point~=nil
+  end
+  if status~=1 or disposed then return false end
+  vh.wait(20)
+ end
+ return false
+end
+local function dimensionHint(e)
+ local hash=native('ENTITY::GET_ENTITY_MODEL',e)
+ if type(hash)~='number'or hash==0 then return nil end
+ local lo,hi=vh.buffer(64),vh.buffer(64)
+ local _,ok=native('MISC::GET_MODEL_DIMENSIONS',hash,lo,hi)
+ if not ok then return nil end
+ local a,b=G.vec(lo:vector(0)),G.vec(hi:vector(0))
+ if not a or not b then return nil end
+ local span=math.max(b.x-a.x,b.y-a.y)
+ if span<.2 or span>40 then return nil end
+ return span
+end
+local function calibrate(f,p)
+ local at=ground(G.world(f,f.L/2,0,0),p,true)
+ if not at or G.hdist(pos(p),at)<3 then return nil,'calibration spot occupied' end
+ local h=math.atan(f.ux,f.uy)
+ local best=nil
+ for _,name in ipairs(wallNames)do
+  if not canBuild(p,f)then return nil,'player moved or entered a mission' end
+  local key,kind=vh.find_model(name)
+  if key and kind=='object'then
+   for _,offset in ipairs({0,math.pi/2})do
+    local e=spawnFence(key,at,h+offset)
+    if e then
+     -- 32-bit entity-model dimensions are only a hint; rays define span.
+     local hint=dimensionHint(e)
+     local low,high=across(e,at,f.ux,f.uy,0,.8),across(e,at,f.ux,f.uy,0,1.65)
+     if low and high then
+      local half=3.5
+      if hint then half=math.min(3.5,math.max(1.75,hint/2+.25))end
+      local ends={0,0}
+      for j,side in ipairs({-1,1})do
+       for k=1,math.floor(half*4)do
+        local d=k*.25
+        if not across(e,at,f.ux,f.uy,side*d,.8)then break end
+        ends[j]=d
+        if k%4==0 then vh.wait(20)end
+       end
+      end
+      local span=2*(math.min(ends[1],ends[2])-.15)
+      local plan,why=A.plan(f,span)
+      if plan then
+       best={name=name,key=key,offset=offset,span=span,count=#plan}
+       log(('Verified fence %s, grounded height sample 1.65m, collision span %.2fm, %d panels'):format(name,span,#plan))
+      else log(('Fence %s sampled %.2fm: %s'):format(name,span,tostring(why)))end
+     end
+    end
+    clearPending()
+    if best then return best end
+    vh.wait(20)
+   end
   end
  end
- for _,x in ipairs({f.xmin,f.xmax})do
-  for _,y in ipairs({f.ymin,f.ymax})do out[#out+1]=G.world(f,x,y,0)end
- end
- return out
+ return nil,'no tall collision-proven fence can fit this size within 64 panels'
 end
 local function installArena(f,p)
- if not vh.entity_owner or not vh.spawn_object or not vh.model_key then return nil end
- local key,kind=vh.find_model('prop_am_roadcone_01a')
- if not key or kind~='object'then return nil end
- local created={}
- local ok,result=pcall(function()
-  for _,q in ipairs(arenaRecords(f))do
-   local at=ground(q,p,true);if not at then return false end
-   if G.hdist(pos(p),at)<2.5 then return false end
-   local e=vh.spawn_object(key,{x=at.x,y=at.y,z=at.z+.15})
-   if not e then return false end
-   if vh.entity_owner(e,arenaTag)~=true then pcall(vh.delete_entity,e);return false end
-   created[#created+1]=e
-   if vh.model_key(e)~=key or native('OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY',e,true,false)~=true then return false end
-   local _,frozen=native('ENTITY::FREEZE_ENTITY_POSITION',e,true)
-   if not frozen or not alive(e) or nbool('ENTITY::IS_ENTITY_IN_WATER',e)~=false or G.dist(pos(e),at)>2 then return false end
+ if not nativeReady()then return nil,'physical model or ray API unavailable' end
+ local wall,why=calibrate(f,p)
+ if not wall then clearPending();return nil,why end
+ local plan,reason=A.plan(f,wall.span)
+ if not plan then return nil,reason end
+ -- Preflight every segment before placing any permanent piece, including
+ -- end points. Adjacent calibrated pieces intentionally overlap <=.18m.
+ local places={}
+ for idx,r in ipairs(plan)do
+  local at=ground(G.world(f,r.x,r.y,0),p,true)
+  if not at or math.abs(at.z-f.a.z)>1.5 or G.hdist(pos(p),at)<3 then return nil,'boundary occupied or uneven' end
+  local ux=f.ux*r.dx+f.vx*r.dy;local uy=f.uy*r.dx+f.vy*r.dy
+  for _,side in ipairs({-1,1})do
+   local q=ground({x=at.x+ux*side*wall.span*.4,y=at.y+uy*side*wall.span*.4,z=at.z},p,true)
+   if not q or math.abs(q.z-at.z)>.5 then return nil,'obstructed or sloping wall edge' end
   end
-  return true
- end)
- if not ok or not result then removeArena(created);return nil end
- return created
+  places[#places+1]={at=at,ux=ux,uy=uy,h=math.atan(ux,uy)+wall.offset}
+  if idx%8==0 then vh.wait(20)end
+ end
+ for i,r in ipairs(places)do
+  if not canBuild(p,f)then clearPending();return nil,'player moved or entered a mission' end
+  local e=spawnFence(wall.key,r.at,r.h)
+  if not e or not across(e,r.at,r.ux,r.uy,-wall.span*.38,.8) or not across(e,r.at,r.ux,r.uy,wall.span*.38,.8) or not across(e,r.at,r.ux,r.uy,0,1.65) then
+   clearPending();return nil,'a placed fence failed collision verification'
+  end
+  if i%8==0 then notice(('بناء السياج: %d/%d'):format(i,#places))end
+  vh.wait(20)
+ end
+ local done=pendingProps;pendingProps={}
+ return done,wall
 end
 local function arenaReady()
- if #arenaProps~=8 then return false end
+ if arenaExpected==0 or #arenaProps~=arenaExpected then return false end
  for _,e in ipairs(arenaProps)do if not alive(e) or vh.entity_owner(e)~=arenaTag then return false end end
  return true
 end
 local function restoreArena()
  if session or not cfg.auto then return notice('لا يوجد ملعب تلقائي قابل للاستعادة / No saved auto field')end
  if arenaReady()then return notice('الملعب موجود / Arena already built')end
+ if not cfg.enclosure then return notice('هذا ملعب قديم؛ اختر بناء الحلبة الجديدة / Build new enclosed arena')end
  local f=field();local p=me()
- if not f or not free() or currentVehicle() or not G.inBounds(f,pos(p) or {x=0,y=0,z=-10000},10) then return notice('ارجع إلى الملعب وانزل من السيارة / Return on foot')end
+ if not f or not free() or currentVehicle() or not G.inBounds(f,pos(p) or {x=0,y=0,z=-10000},20) then return notice('ارجع إلى الملعب وانزل من السيارة / Return on foot')end
  clearArena()
- local spawned=installArena(f,p)
- if not spawned then return notice('المكان مشغول، تعذر إعادة القطع / Arena restore failed')end
- arenaProps=spawned;mark(f);preview=true;pcall(dd.show,true);refresh()
- notice('تمت استعادة الملعب و8 قطع حقيقية / Arena restored')
+ local spawned,why=installArena(f,p)
+ if not spawned then log('Restore rejected: '..tostring(why));return notice('تعذر بناء السياج؛ اختَر موقعاً خالياً / Arena restore failed')end
+ arenaProps=spawned;arenaExpected=#spawned;mark(f);preview=true;pcall(dd.show,true);refresh()
+ notice(('تمت استعادة الملعب و%d قطعة سياج حقيقية / Arena restored'):format(#spawned))
 end
 local function autoBuild()
  if session or not free()or currentVehicle()then return notice('قف على أرض يابسة مفتوحة وعلى قدميك / Stand in an open area on foot')end
  if cfg.auto and arenaReady()then return notice('ملعبك موجود. اختر إزالة القطع قبل بناء ملعب جديد / Remove existing arena pieces first')end
  local p=me();local at=pos(p);if not at then return end
+ if not nativeReady()then return notice('المشغل لا يتيح فحص السياج الحقيقي / Collision API unavailable')end
  clearArena()
  local heading=native('ENTITY::GET_ENTITY_HEADING',p)or 0
- local selected,spawned
- -- Try shorter and longer footprints, eight orientations. Never flatten or
- -- delete ambient assets. Verify dry ground under the corners, goals and grid.
- for _,length in ipairs({30,40,24})do
-  local width=math.max(18,cfg.goalWidth+6)
-  for i=0,7 do
-   local h=heading+i*math.pi/4
-   local function point(x,y)
-    return {x=at.x+math.sin(h)*(x+6)+math.cos(h)*y,y=at.y+math.cos(h)*(x+6)-math.sin(h)*y,z=at.z}
-   end
-   local c={blue=ground(point(0,0),p,true),red=ground(point(length,0),p,true),
-    corner1=ground(point(0,-width/2),p,true),corner2=ground(point(length,width/2),p,true)}
-   local f=G.field(c,cfg.goalWidth)
-   if f then
-    local clean=true
-    for _,x in ipairs({0,length/4,length/2,length*3/4,length})do
-     for _,y in ipairs({-width/2,0,width/2})do
-      local q=ground(point(x,y),p,true)
-      if not q or math.abs(q.z-f.a.z)>1.5 then clean=false;break end
-     end
-     if not clean then break end
+ local length,width,goal=table.unpack(sizes[cfg.arenaSize])
+ local selected,spawned,wall
+ local rejected='no clear dry pitch'
+ for i=0,7 do
+  if disposed or not free()then return end
+  local h=heading+i*math.pi/4
+  local function point(x,y)
+   return {x=at.x+math.sin(h)*(x+12)+math.cos(h)*y,y=at.y+math.cos(h)*(x+12)-math.sin(h)*y,z=at.z}
+  end
+  local c={blue=ground(point(0,0),p,true),red=ground(point(length,0),p,true),
+   corner1=ground(point(0,-width/2),p,true),corner2=ground(point(length,width/2),p,true)}
+  local f=G.field(c,goal)
+  if f then
+   local clean=true
+   for _,x in ipairs({0,length/4,length/2,length*3/4,length})do
+    for _,y in ipairs({-width/2,-width/4,0,width/4,width/2})do
+     local q=ground(point(x,y),p,true)
+     if not q or math.abs(q.z-f.a.z)>1.5 then clean=false;break end
     end
-    if clean then spawned=installArena(f,p);if spawned then selected=c;break end end
+    if not clean then break end
+   end
+   if clean then
+    spawned,wall=installArena(f,p)
+    if spawned then selected=c;break end
+    rejected=tostring(wall)
+    -- A supported model/geometry is independent of site orientation: stop on
+    -- API/model/count failure rather than stream objects repeatedly.
+    if rejected:find('no tall collision',1,true)or rejected:find('API unavailable',1,true)then break end
    end
   end
-  if spawned then break end
+  vh.wait(20)
  end
- if not spawned then return notice('ما لكينا مساحة يابسة فارغة تكفي الملعب؛ جرب ساحة مفتوحة / No clear dry pitch found')end
- local priorCapture,priorAuto,priorBackup=cfg.capture,cfg.auto,cfg.previousCapture
- cfg.capture=selected;cfg.auto=true;cfg.previousCapture=priorAuto and priorBackup or priorCapture
+ if not spawned then clearPending();log('Enclosure build rejected: '..rejected);return notice('تعذر بناء حلبة بهذا الحجم؛ جرّب مساحة يابسة أوسع أو تصغير الحجم / No verified enclosure')end
+ local priorCapture,priorAuto,priorBackup,priorGoal,priorPreviousGoal,priorEnclosure,priorLines=cfg.capture,cfg.auto,cfg.previousCapture,cfg.goalWidth,cfg.previousGoalWidth,cfg.enclosure,cfg.lines
+ cfg.capture=selected;cfg.auto=true;cfg.enclosure=true;cfg.goalWidth=goal;cfg.lines=true
+ cfg.previousCapture=priorAuto and priorBackup or priorCapture
+ cfg.previousGoalWidth=priorAuto and priorPreviousGoal or priorGoal
  if not save()then
-  removeArena(spawned);cfg.capture=priorCapture;cfg.auto=priorAuto;cfg.previousCapture=priorBackup;return
+  removeArena(spawned);cfg.capture=priorCapture;cfg.auto=priorAuto;cfg.previousCapture=priorBackup;cfg.goalWidth=priorGoal;cfg.previousGoalWidth=priorPreviousGoal;cfg.enclosure=priorEnclosure;cfg.lines=priorLines;return
  end
- arenaProps=spawned;local f=field();mark(f);preview=true;pcall(dd.show,true)
- lastReport='تم بناء ملعب تلقائي: 8 قطع حقيقية / Auto arena built: 8 props'
- log('LIVE AUTO BUILD: eight owned grounded cone posts placed');notice(lastReport);refresh()
+ arenaProps=spawned;arenaExpected=#spawned;local f=field();mark(f);preview=true;pcall(dd.show,true)
+ lastReport=('تم بناء حلبة %dm × %dm، %d سياج مثبت / Physical arena built'):format(length,width,#spawned)
+ log(('LIVE ENCLOSURE: %dx%dm, %d grounded collision-proven panels, %s, goal pockets and entrance'):format(length,width,#spawned,wall.name))
+ notice(lastReport);refresh()
 end
 local function buildAction(fn)
  if buildBusy or session then return notice('أوقف المباراة أولاً / Stop the match first')end
  buildBusy=true
  vh.after(0,function()
   local ok,err=pcall(fn);buildBusy=false
-  if not ok then log('Auto build error: '..tostring(err));notice('فشل البناء، لم يتم تغيير الحفظ / Auto build failed')end
+  if not ok then clearPending();log('Auto build error: '..tostring(err));notice('فشل البناء، لم يتم تغيير الحفظ / Auto build failed')end
  end)
 end
 local function restorePrevious()
  if session or buildBusy or not cfg.previousCapture then return end
- local old,oldAuto,oldPrev=cfg.capture,cfg.auto,cfg.previousCapture
- cfg.capture=oldPrev;cfg.auto=false;cfg.previousCapture=nil
- if not save()then cfg.capture=old;cfg.auto=oldAuto;cfg.previousCapture=oldPrev;return end
+ local old,oldAuto,oldPrev,oldEnclosure,oldGoal,oldPrevGoal=cfg.capture,cfg.auto,cfg.previousCapture,cfg.enclosure,cfg.goalWidth,cfg.previousGoalWidth
+ cfg.capture=oldPrev;cfg.auto=false;cfg.enclosure=false;cfg.previousCapture=nil
+ cfg.goalWidth=oldPrevGoal or oldGoal;cfg.previousGoalWidth=nil
+ if not save()then cfg.capture=old;cfg.auto=oldAuto;cfg.previousCapture=oldPrev;cfg.enclosure=oldEnclosure;cfg.goalWidth=oldGoal;cfg.previousGoalWidth=oldPrevGoal;return end
  clearArena();unmark();preview=false;pcall(dd.show,false);refresh()
  notice('تم استرجاع تحديد الملعب السابق / Previous field restored')
 end
@@ -431,6 +539,11 @@ local function fieldDraw(f)
   local topA,topB=G.world(f,g.x,-h,2.8),G.world(f,g.x,h,2.8)
   dd.line(a,b,g.col,0.003);dd.line(a,topA,g.col,0.003);dd.line(b,topB,g.col,0.003);dd.line(topA,topB,g.col,0.003)
   dd.text(G.world(f,g.x,0,3.4),g.label,g.col,0.02)
+  if cfg.enclosure then
+   local back=g.x==0 and -8 or f.L+8
+   dd.line(a,G.world(f,back,-h,.12),g.col,.002);dd.line(b,G.world(f,back,h,.12),g.col,.002)
+   dd.line(G.world(f,back,-h,.12),G.world(f,back,h,.12),g.col,.002)
+  end
  end
 end
 local drawFault=false
@@ -456,7 +569,9 @@ local function index(v,values)for i,k in ipairs(values)do if k==v then return i 
 refresh=function()
  ROOT:clear();SET:clear()
  local f,why=field()
- ROOT:action('ابنِ ملعب سيارات هنا | Auto build',function()buildAction(autoBuild)end)
+ ROOT:action('ابنِ حلبة كرة سيارات كبيرة | Build enclosed arena',function()buildAction(autoBuild)end)
+ ROOT:choice('حجم الحلبة | Arena size',{'44 × 24m (Standard)','64 × 34m (Large)','80 × 44m (XL)'},cfg.arenaSize,function(i)if not session and not buildBusy then local old=cfg.arenaSize;cfg.arenaSize=choice(i,{1,2,3},1);if not save()then cfg.arenaSize=old end;refresh()end end)
+ ROOT:info('جدران من سياج اللعبة ومواقع مرمى حقيقية؛ أرض الموقع الحالية، والخطوط مرئية فقط / Physical fences, existing surface, visible lines')
  if cfg.auto then
   ROOT:action('استعادة قطع الملعب | Restore arena',function()buildAction(restoreArena)end)
   ROOT:action('إزالة قطع الملعب | Remove arena pieces',function()if not session and not buildBusy then clearArena();unmark();preview=false;pcall(dd.show,false);refresh()end end)
@@ -500,5 +615,5 @@ vh.on('ibra:carball:auto',function()refresh();ROOT:open();buildAction(autoBuild)
 vh.on('ibra:arena:active',guarded(function(_,v)if type(v)=='table'and v.id~='carball'and (session or playerCar) then stop('Other arena started / بدأ نشاط آخر')end end))
 vh.on('mission_started',function()if session or playerCar then stop('Mission started / بدأت مهمة')end end)
 vh.on('player_died',function()if session or playerCar then stop('Player died / اللاعب مات')end end)
-vh.on_unload(function()clearArena();if session or playerCar or #marks>0 then stop('Car Football unloaded / إيقاف المود',true)end end)
-vh.log('IBRA CAR FOOTBALL auto build loaded; physical calibration required')
+vh.on_unload(function()disposed=true;clearPending();clearArena();if session or playerCar or #marks>0 then stop('Car Football unloaded / إيقاف المود',true)end end)
+vh.log('IBRA CAR FOOTBALL enclosed arena loaded; physical calibration required')
