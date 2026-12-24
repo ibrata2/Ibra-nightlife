@@ -47,7 +47,7 @@ for _,v in ipairs(venues) do
  end
  local seats={};if type(r.seats)=='table' then for i=1,8 do local z=r.seats[tostring(i)];if type(z)=='table' and vec(z.pos) then seats[tostring(i)]={pos=vec(z.pos),heading=tonumber(z.heading)or 0} end end end
  local slotList={};if type(r.parking)=='table' then for i=1,12 do local x=r.parking[tostring(i)];if type(x)=='table' and vec(x.pos) then slotList[tostring(i)]={pos=vec(x.pos),heading=tonumber(x.heading) or 0} end end end
- state.venues[v.id]={owned=r.owned==true,enabled=r.enabled==true,entry=vec(r.entry),spot=vec(r.spot),water=vec(r.water),room=vec(r.room),exit=vec(r.exit),office=vec(r.office),lotEnd=vec(r.lotEnd),furnish=r.furnish~=false,staffEnabled=r.staffEnabled~=false,layoutSize=number(r.layoutSize,2,1,3),siteMode=r.siteMode==true or (r.siteMode==nil and not r.owned and r.entry==nil),siteReady=r.siteReady==true,siteGround=type(r.siteGround)=='number'and r.siteGround or nil,siteCorner=vec(r.siteCorner),testDrive=vec(r.testDrive),rental=vec(r.rental),intake=vec(r.intake),handoff=vec(r.handoff),inventory=inventory,assetSeq=assetSeq,receipts=type(r.receipts)=='table' and r.receipts or {},ticket=number(r.ticket,v.ticket,0,500),dress=number(r.dress,1,1,6),income=number(r.income,0,0,1000000000),visits=number(r.visits,0,0,1000000000),
+ state.venues[v.id]={owned=r.owned==true,enabled=r.enabled==true,entry=vec(r.entry),spot=vec(r.spot),water=vec(r.water),room=vec(r.room),exit=vec(r.exit),office=vec(r.office),lotEnd=vec(r.lotEnd),furnish=r.furnish~=false,staffEnabled=r.staffEnabled~=false,layoutSize=number(r.layoutSize,2,1,3),siteMode=r.siteMode==true or (r.siteMode==nil and not r.owned and r.entry==nil),raised=r.raised==true,raiseClearance=number(r.raiseClearance,1,1,5),raisedPlan=type(r.raisedPlan)=='table'and r.raisedPlan or nil,highest=vec(r.highest),siteBaseZ=type(r.siteBaseZ)=='number'and r.siteBaseZ or nil,siteReady=r.siteReady==true and r.raised~=true,siteGround=type(r.siteGround)=='number'and r.siteGround or nil,siteCorner=vec(r.siteCorner),testDrive=vec(r.testDrive),rental=vec(r.rental),intake=vec(r.intake),handoff=vec(r.handoff),inventory=inventory,assetSeq=assetSeq,receipts=type(r.receipts)=='table' and r.receipts or {},ticket=number(r.ticket,v.ticket,0,500),dress=number(r.dress,1,1,6),income=number(r.income,0,0,1000000000),visits=number(r.visits,0,0,1000000000),
   open=number(r.open,v.open,0,23),close=number(r.close,v.close,0,23),stock=stock,parking=slotList,seats=seats,sold=number(r.sold,0,0,1000000000),bought=number(r.bought,0,0,1000000000),bookings=number(r.bookings,0,0,1000000000),sales=number(r.sales,0,0,1000000000),refunds=number(r.refunds,0,0,1000000000),goods=number(r.goods,50,0,100000),expenses=number(r.expenses,0,0,1000000000),roomRate=number(r.roomRate,120,25,500)}
 end
 local function save() local ok,err=pcall(vh.store.set,'business_v1',state); if not ok then vh.log('IBRA storage error: '..tostring(err)); return false end; return true end
@@ -68,7 +68,7 @@ local function activeHours(v)
  if s.open<s.close then return h>=s.open and h<s.close end
  return h>=s.open or h<s.close
 end
-local guests,marks,nearBy={}, {}, {};local displays={};local furniture={};local structures={};local siteMarkers={};local rentalVehicles={};local staff={};local reservedSlots={};local inTransit={};local autoSeats={};local reservedSpawn={};local serial=0;local fps=0;local frames=0;local sample;local ceiling=6;local lastAdapt=0;local busy=false; local suspended=false; local closing=false; local audioId; local lastSound=-100000
+local guests,marks,nearBy={}, {}, {};local displays={};local furniture={};local structures={};local raisedRuntime={};local siteMarkers={};local rentalVehicles={};local staff={};local reservedSlots={};local inTransit={};local autoSeats={};local reservedSpawn={};local serial=0;local fps=0;local frames=0;local sample;local ceiling=6;local lastAdapt=0;local busy=false; local suspended=false; local closing=false; local audioId; local lastSound=-100000
 local function sound(file,at)
  if not file or not state.voices or not vh.audio or not at or vh.game_time()-lastSound<6000 then return end
  if audioId and vh.audio.playing(audioId) then return end
@@ -83,6 +83,14 @@ local function removeFurnishing(o)
  if o and vh.entity_owner and vh.entity_owner(o)==furnishingTag then pcall(vh.delete_entity,o)end
 end
 local function clearSite(id)
+ for k,r in pairs(raisedRuntime)do if not id or k==id then
+  if r.trip then pcall(function()r.trip:stop()end)end
+  if r.who then pcall(function()r.who:remove()end)end
+  if r.vehicle then removeCar(r.vehicle)end
+  for _,o in pairs(r.pieces or {})do if vh.entity_owner and vh.entity_owner(o)==structureTag then pcall(vh.delete_entity,o)end end
+  local v=state.venues[k];if v and v.raised then v.siteReady=false;if v.siteBaseZ and v.spot then v.spot.z=v.siteBaseZ end end
+  raisedRuntime[k]=nil
+ end end
  for k,o in pairs(structures)do if not id or o.id==id then if vh.entity_owner and vh.entity_owner(o.entity)==structureTag then pcall(vh.delete_entity,o.entity)end;structures[k]=nil end end
  for k,m in pairs(siteMarkers)do if not id or m.id==id then pcall(vh.marker_remove,m.marker);siteMarkers[k]=nil end end
  for k,c in pairs(rentalVehicles)do if not id or k==id then if vh.entity_owner and vh.entity_owner(c)==rentalTag then pcall(vh.delete_entity,c)end;rentalVehicles[k]=nil end end
@@ -163,7 +171,7 @@ local parkingSlot=1;local seatingSlot=1
 local clockChoices={};for h=0,23 do clockChoices[#clockChoices+1]=string.format('%02d:00',h) end
 local parkChoices={};for i=1,12 do parkChoices[i]=tostring(i)end
 local seatChoices={};for i=1,8 do seatChoices[i]=tostring(i)end
-local refresh;local validateSite;local rentJetSki
+local refresh;local validateSite;local validateRaised;local rentJetSki
 local function action(fn) return function(...) local ok,err=pcall(fn,...); if not ok then vh.log('IBRA action: '..tostring(err)); notify('IBRA: action failed; check log') end end end
 local function capture(v,key)
  if not safe() then return notify('Free roam only / التجوال الحر فقط') end
@@ -175,13 +183,13 @@ local function capture(v,key)
  if key=='spot' and s.entry and (dist(pos,s.entry)<2 or dist(pos,s.entry)>35) then return notify('النشاط على بعد 2–35 متر من المدخل') end
  if key=='entry' and s.spot and (dist(pos,s.spot)<2 or dist(pos,s.spot)>35) then return notify('المدخل على بعد 2–35 متر من النشاط') end
  if key=='water' and (not s.spot or dist(pos,s.spot)>20) then return notify('نقطة سباحة ضمن 20 متر من الشاطئ') end
- clean(v.id); s[key]=pos;if key=='entry'or key=='spot'then s.siteReady=false;s.siteGround=nil end;nearBy[v.id]=nil; save(); local visible=marker(v,true); refresh(); notify('تم حفظ موقع '..v.ar..(visible and (' — '..v.mapName..' على الخريطة') or ' — العلامة بانتظار تحميل الخريطة'))
+ clean(v.id); s[key]=pos;if key=='entry'or key=='spot'then s.siteReady=false;s.siteGround=nil;s.raisedPlan=nil;s.siteBaseZ=nil end;nearBy[v.id]=nil; save(); local visible=marker(v,true); refresh(); notify('تم حفظ موقع '..v.ar..(visible and (' — '..v.mapName..' على الخريطة') or ' — العلامة بانتظار تحميل الخريطة'))
 end
 local function ready(s) return s.entry and s.spot and dist(s.entry,s.spot)>=2 and dist(s.entry,s.spot)<=35 end
 local function buy(v)
  local s=state.venues[v.id]; if s.owned then return end
  if not ready(s) then return notify('حدد المدخل ومكان النشاط أولاً') end
- if s.siteMode and not s.siteReady then if not validateSite or not validateSite(v,s)then return end end
+ if s.siteMode and not s.siteReady and not (s.raised and s.raisedPlan) then if not validateSite or not validateSite(v,s)then return end end
  if state.balance<v.cost then return notify('رصيد المشروع غير كافي') end
  state.balance=state.balance-v.cost;state.spent=state.spent+v.cost;s.owned=true;s.enabled=false; save();marker(v);refresh();notify('Purchased / تم الشراء من حساب المود')
 end
@@ -197,7 +205,7 @@ local function sell(v)
  salePending[v.id]=nil
  local before={};for k,val in pairs(s)do before[k]=val end
  local previousBalance,previousRefunds=state.balance,state.refunds
- s.owned=false;s.enabled=false;s.entry=nil;s.spot=nil;s.water=nil;s.room=nil;s.exit=nil;s.office=nil;s.lotEnd=nil;s.intake=nil;s.handoff=nil;s.parking={};s.seats={};s.siteMode=true;s.siteReady=false;s.siteGround=nil;s.siteCorner=nil;s.testDrive=nil;s.rental=nil
+ s.owned=false;s.enabled=false;s.entry=nil;s.spot=nil;s.water=nil;s.room=nil;s.exit=nil;s.office=nil;s.lotEnd=nil;s.intake=nil;s.handoff=nil;s.parking={};s.seats={};s.siteMode=true;s.siteReady=false;s.siteGround=nil;s.raisedPlan=nil;s.siteBaseZ=nil;s.highest=nil;s.siteCorner=nil;s.testDrive=nil;s.rental=nil
  s.sales=s.sales+1;s.refunds=s.refunds+v.cost
  state.balance=state.balance+v.cost;state.refunds=state.refunds+v.cost
  if not save() then
@@ -212,7 +220,7 @@ local function sell(v)
 end
 local function setOpen(v,on)
  local s=state.venues[v.id]; if on and (not s.owned or not ready(s)) then notify('Buy and configure first'); refresh();return end
- if on and s.siteMode and not s.siteReady and (not validateSite or not validateSite(v,s))then refresh();return end
+ if on and s.siteMode and not s.siteReady and not (s.raised and s.raisedPlan) and (not validateSite or not validateSite(v,s))then refresh();return end
  s.enabled=on; if not on then clean(v.id) end;save();refresh();notify(on and 'Open / مفتوح خلال الدوام' or 'Closed / مغلق')
 end
 refresh=function()
@@ -235,12 +243,22 @@ refresh=function()
    end))
    page:action('Prepare rental jet ski / تجهيز جتسكي للإيجار',action(function()if rentJetSki then vh.after(0,function()rentJetSki(v,s)end)end end))
   end
-  page:toggle('New empty site / بناء مشروع على أرض فارغة',s.siteMode,action(function(on)s.siteMode=on;s.siteReady=false;s.siteGround=nil;clean(v.id);save();refresh()end))
+  page:toggle('New empty site / بناء مشروع على أرض فارغة',s.siteMode,action(function(on)clean(v.id);s.siteMode=on;if not on then s.raised=false end;s.siteReady=false;s.siteGround=nil;s.raisedPlan=nil;save();refresh()end))
+  page:toggle('Elevated site / منصة مرتفعة فوق العائق',s.raised,action(function(on)
+   if s.enabled then return notify('أغلق المشروع قبل تغيير طريقة البناء')end
+   clean(v.id);s.raised=on;s.siteMode=true;s.siteReady=false;s.siteGround=nil;s.raisedPlan=nil;save();refresh()
+  end))
+  page:choice('Clearance above highest point / ارتفاع فوق أعلى نقطة',{'0.25 m','0.5 m','0.75 m','1 m','1.5 m'},s.raiseClearance,action(function(i)if s.enabled then return notify('أغلق المشروع أولاً')end;s.raiseClearance=number(i,1,1,5);s.raisedPlan=nil;s.siteReady=false;clean(v.id);save();refresh()end))
+  page:action('Mark highest obstacle / حدد أعلى نقطة للعائق',action(function()
+   if not safe()or not s.spot or s.enabled then return notify('حدد أعلى نقطة داخل الأرض قبل فتح المشروع')end
+   local q=position(me());if q and dist(q,s.spot)<45 and call('ENTITY::IS_ENTITY_IN_WATER',me())==false then s.highest=q;s.raisedPlan=nil;s.siteReady=false;save();refresh();notify('تم حفظ ارتفاع العائق')end
+  end))
+  if s.raised then page:info(s.siteReady and 'Platform collision and travel confirmed / تم فحص المنصة والممرات' or (s.raisedPlan and 'Platform planned; testing collision / المخطط جاهز والفحص مستمر' or 'Survey raised site / افحص الأرض المرتفعة')) end
   page:info(s.siteMode and (s.siteReady and 'Site checked / تم فحص الأرض' or 'Site not checked / لم تُفحص الأرض')or 'Existing location / الموقع الحالي')
   page:action('Set site outer corner / حدد طرف الأرض',action(function()
-   if not safe()or not s.spot then return end;local q=position(me());if q and dist(q,s.spot)>=8 and dist(q,s.spot)<=35 and call('ENTITY::IS_ENTITY_IN_WATER',me())==false then s.siteCorner=q;s.siteReady=false;s.siteGround=nil;clean(v.id);save();refresh();notify('تم تحديد الطرف؛ افحص الأرض')end
+   if not safe()or not s.spot then return end;local q=position(me());if q and dist(q,s.spot)>=8 and dist(q,s.spot)<=35 and call('ENTITY::IS_ENTITY_IN_WATER',me())==false then s.siteCorner=q;s.siteReady=false;s.siteGround=nil;s.raisedPlan=nil;clean(v.id);save();refresh();notify('تم تحديد الطرف؛ افحص الأرض')end
   end))
-  page:action('Survey and prepare site / فحص وتجهيز أرض المشروع',action(function()if not safe()then return end;if not s.entry or not s.spot then return notify('حدد المدخل ثم مركز الأرض')end;s.siteMode=true;clean(v.id);if validateSite(v,s)then refresh();notify('الموقع صالح مبدئياً؛ تُبنى القطع الخفيفة عند فتح المشروع')else refresh()end end))
+  page:action('Survey and prepare site / فحص وتجهيز أرض المشروع',action(function()if not safe()then return end;if not s.entry or not s.spot then return notify('حدد المدخل ثم مركز الأرض')end;s.siteMode=true;clean(v.id);if validateSite(v,s)then refresh();notify(s.raised and 'تم تخطيط المنصة والرمبات؛ افتح المشروع لتجهيزها واختبار التصادم والمسارات' or 'الموقع صالح مبدئياً؛ تُبنى القطع الخفيفة عند فتح المشروع')else refresh()end end))
   page:action('Set exit here / حدد مخرج الزبائن',action(function()
    if not safe() or not s.spot then return notify('حدد النشاط أولاً')end;local q=position(me())
    if not q or dist(q,s.spot)>45 or dist(q,s.entry)<5 or call('ENTITY::IS_ENTITY_IN_WATER',me())~=false then return notify('اختر مخرجاً يابساً يبعد 5 أمتار عن المدخل')end
@@ -253,7 +271,7 @@ refresh=function()
   page:toggle('Automatic furniture / تأثيث تلقائي',s.furnish,action(function(on)s.furnish=on;cleanLayout(v.id);save();refresh()end))
   page:action('Rebuild layout / إعادة ترتيب المكان',action(function()clean(v.id);refresh();notify('سيُعاد ترتيب المشروع تدريجياً دون تغيير ملكيته أو رصيده')end))
   page:toggle('Employees / الموظفون',s.staffEnabled,action(function(on)s.staffEnabled=on;cleanLayout(v.id);save();refresh()end))
-  page:choice('Space size / حجم المساحة',{'Compact / صغيرة','Normal / متوسطة','Wide / واسعة'},s.layoutSize,action(function(i)s.layoutSize=number(i,2,1,3);s.siteReady=false;s.siteGround=nil;clean(v.id);save();refresh()end))
+  page:choice('Space size / حجم المساحة',{'Compact / صغيرة','Normal / متوسطة','Wide / واسعة'},s.layoutSize,action(function(i)s.layoutSize=number(i,2,1,3);s.siteReady=false;s.siteGround=nil;s.raisedPlan=nil;clean(v.id);save();refresh()end))
   page:choice('Opening hour / ساعة الفتح',clockChoices,s.open+1,action(function(i)s.open=number(i-1,s.open,0,23);save();refresh()end))
   page:choice('Closing hour / ساعة الإغلاق',clockChoices,s.close+1,action(function(i)s.close=number(i-1,s.close,0,23);save();refresh()end))
   if v.id=='bar' or v.id=='club' or v.id=='disco' then
@@ -385,24 +403,26 @@ end
 local function siteShape(v,s)
  local dx,dy=unit(s);local sizes=v.id=='dealer'and {{11,15},{15,19},{20,24}}or v.id=='beach'and {{10,12},{14,16},{19,22}}or {{8,9},{11,13},{15,18}}
  local profile=sizes[s.layoutSize]or sizes[2];local w,d=profile[1],profile[2]
+ if s.raised and s.raisedPlan and type(s.raisedPlan.w)=='number'and type(s.raisedPlan.d)=='number'then return {dx=dx,dy=dy,w=s.raisedPlan.w,d=s.raisedPlan.d,heading=math.atan(dx,dy)}end
  if s.siteCorner then
   local cx,cy=s.siteCorner.x-s.spot.x,s.siteCorner.y-s.spot.y
   w=math.max(8,math.min(24,math.abs(-dy*cx+dx*cy)));d=math.max(8,math.min(28,math.abs(dx*cx+dy*cy)))
  end
  return {dx=dx,dy=dy,w=w,d=d,heading=math.atan(dx,dy)}
 end
-local function groundSample(q)
+local function groundSample(q,allowSlope)
  if not vh.buffer then return nil end
  local ok,z,n=pcall(function()return vh.buffer(64),vh.buffer(64)end);if not ok then return nil end
  local hit=call('MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD',{x=q.x,y=q.y,z=q.z+12},z,n)
  if hit~=true then return nil end
  local zok,h=pcall(function()return z:f32(0)end)
  local nok,normal=pcall(function()return n:vector(0)end)
- if not zok or type(h)~='number'or h~=h or math.abs(h-q.z)>5 or not nok or type(normal)~='table'or type(normal.z)~='number'or normal.z<.9 then return nil end
+ if not zok or type(h)~='number'or h~=h or math.abs(h-q.z)>(allowSlope and 12 or 5) or not nok or type(normal)~='table'or type(normal.z)~='number'or normal.z<(allowSlope and .2 or .9) then return nil end
  return h
 end
 validateSite=function(v,s)
  if not safe()or not ready(s)then return false end
+ if s.raised then return validateRaised and validateRaised(v,s)or false end
  local shape=siteShape(v,s);local minZ,maxZ=math.huge,-math.huge
  local points={{0,0},{-shape.w+1,-shape.d+1},{shape.w-1,-shape.d+1},{-shape.w+1,shape.d-1},{shape.w-1,shape.d-1},{0,shape.d-1},{0,-shape.d+1}}
  for _,a in ipairs(points)do
@@ -605,7 +625,212 @@ local function dimensions(name)
  if not ok1 or not ok2 or not vec(a)or not vec(b)then dimensionCache[name]=false;return nil end
  local w,d,h=b.x-a.x,b.y-a.y,b.z-a.z
  if w<=0 or d<=0 or h<0 or w>30 or d>30 or h>12 then dimensionCache[name]=false;return nil end
- local value={w=w,d=d,h=h,base=a.z};dimensionCache[name]=value;return value
+ local value={w=w,d=d,h=h,base=a.z,top=b.z,cx=(a.x+b.x)*.5,cy=(a.y+b.y)*.5};dimensionCache[name]=value;return value
+end
+-- Elevated sites: use real collision geometry from the public SDK. Never alter terrain.
+local deckModels={'prop_am_platform_01a','prop_am_scaffold_platform_01b','mint_nm33_aph1b_floor_01a','mint_nm33_aph1b_floor_02a','mint_nm33_aph1b_floor_03a','mint_nm33_aph1b_floor_04a','mint_nm33_aph1b_floor_05a','mint_nm33_aph1b_floor_06a','mint_nm33_aph1b_floor_07a'}
+local rampModels={'prop_am_racing_ramp_3x5_10deg_01a','prop_am_racing_ramp_3x5_20deg_01a','prop_am_racing_ramp_papa_3x5_10deg_01a','prop_am_racing_ramp_papa_3x5_20deg_01a','prop_am_ramp_boat_01a'}
+local stairModels={'prop_am_trailer_stairs_01a','prop_am_trailer_stairs_01b','prop_am_trailer_stairs_01c','prop_am_trailer_stairs_02a','prop_am_steps_airport_01a','prop_am_step_platform_01a'}
+local function accessCandidate(s,shape,top,side,sign,kind)
+ local list=kind=='ramp'and rampModels or stairModels
+ local best,err
+ for _,model in ipairs(list)do
+  local dim=dimensions(model)
+  if dim and dim.h>.18 and dim.h<2.8 then
+   local len=math.max(dim.w,dim.d);local width=math.min(dim.w,dim.d)
+   if len>=1.3 and len<12 and width>=(kind=='ramp'and 2.6 or .75)then
+    local out=shape.d+len
+    local bottom=shift(s.spot,shape.dx,shape.dy,side,sign*out);bottom.z=s.siteBaseZ or s.spot.z
+    local ground=groundSample(bottom,true)
+    if ground then
+     local diff=math.abs(ground+dim.h-top)
+     if top>ground+.12 and diff<=.32 and (not err or diff<err)then
+      local center=shift(s.spot,shape.dx,shape.dy,side,sign*(shape.d+len*.5))
+      center.z=ground-dim.base
+      local heading=shape.heading+(sign==1 and math.pi or 0)+(dim.w>dim.d and math.pi*.5 or 0)
+      local upper=shift(s.spot,shape.dx,shape.dy,side,sign*(shape.d+.15));upper.z=top
+      bottom.z=ground
+      best={kind=kind,model=model,dim=dim,pos=center,heading=heading,lower=bottom,upper=upper,targetZ=top,sign=sign,side=side}
+      err=diff
+     end
+    end
+   end
+  end
+ end
+ return best
+end
+validateRaised=function(v,s)
+ if not vh.native_id or not vh.native_id('SHAPETEST::START_SHAPE_TEST_LOS_PROBE')or not vh.native_id('SHAPETEST::GET_SHAPE_TEST_RESULT') then notify('المشغل لا يوفر فحص التصادم للمنصات');return false end
+ local oldPlan=s.raisedPlan;s.raisedPlan=nil
+ local shape=siteShape(v,s);s.raisedPlan=oldPlan
+ local base=s.siteBaseZ or s.spot.z;s.siteBaseZ=base
+ local best
+ for _,model in ipairs(deckModels)do
+  local d=dimensions(model)
+  if d and d.w>=2.5 and d.d>=2.5 and d.h<=.85 and d.h>.01 then
+   local nx=math.floor(shape.w*2/d.w);local ny=math.floor(shape.d*2/d.d);local count=nx*ny
+   if nx>=1 and ny>=1 and count<=20 and nx*d.w>=shape.w*1.55 and ny*d.d>=shape.d*1.55 then
+    local q={model=model,dim=d,nx=nx,ny=ny,w=nx*d.w*.5,d=ny*d.d*.5,count=count}
+    if not best or q.count<best.count then best=q end
+   end
+  end
+ end
+ if not best then notify('لا توجد قطع منصة تكفي هذه المساحة بدون تداخل؛ اختر مساحة أصغر أو موقعاً آخر');s.siteReady=false;return false end
+ if v.id=='dealer' and (best.w<11 or best.d<12)then notify('منصة معرض السيارات تحتاج عرضاً وعمقاً أكبر');return false end
+ shape.w,shape.d=best.w,best.d
+ local highest=-math.huge
+ for _,p in ipairs({{0,0},{-shape.w,-shape.d},{shape.w,-shape.d},{-shape.w,shape.d},{shape.w,shape.d},{0,-shape.d},{0,shape.d}})do
+  local q=shift(s.spot,shape.dx,shape.dy,p[1],p[2]);q.z=base
+  local h=groundSample(q,true);if not h then notify('تعذر قياس ارتفاعات الأرض');return false end;highest=math.max(highest,h)
+ end
+ if s.highest then highest=math.max(highest,s.highest.z)end
+ local lift=({.25,.5,.75,1,1.5})[s.raiseClearance]or .25;local desired=highest+lift
+ local plan
+ -- Choose a level that can meet both real ramp/stair heights, rather than floating an arbitrary ramp.
+ for _,delta in ipairs({0,.1,-.1,.2,-.2,.3,-.3})do
+  local top=desired+delta
+  if top>=highest+.12 and top-base<4 then
+   local access={}
+   if v.id=='dealer' then
+    access[1]=accessCandidate(s,shape,top,0,-1,'ramp')
+    access[2]=accessCandidate(s,shape,top,0,1,'ramp')
+    if access[1]and access[2]then
+     access[3]=accessCandidate(s,shape,top,-shape.w*.62,-1,'stairs')
+     access[4]=accessCandidate(s,shape,top,shape.w*.62,1,'stairs')
+    end
+   else
+    access[1]=accessCandidate(s,shape,top,-shape.w*.35,-1,'stairs')
+    access[2]=accessCandidate(s,shape,top,shape.w*.35,1,'stairs')
+   end
+   if access[1]and access[2]and (v.id~='dealer'or access[3]and access[4])then
+    plan={top=top,w=shape.w,d=shape.d,dx=shape.dx,dy=shape.dy,heading=shape.heading,model=best.model,dim=best.dim,nx=best.nx,ny=best.ny,access=access}
+    break
+   end
+  end
+ end
+ if not plan then notify('ارتفاع الأرض غير مناسب للرمبات والدرج المتوفر؛ قلل الارتفاع أو اختر مساحة أخرى');s.siteReady=false;return false end
+ s.raisedPlan=plan;s.siteGround=plan.top;s.siteReady=false
+ save();vh.log('IBRA elevated plan: '..v.id..' deck height='..string.format('%.2f',plan.top)..' tiles='..(plan.nx*plan.ny))
+ return true
+end
+local function raySurface(q,entity)
+ if not vh.buffer or not vh.wait then return nil end
+ local hit=vh.buffer(64);local impact=vh.buffer(64);local normal=vh.buffer(64);local found=vh.buffer(64)
+ local id=call('SHAPETEST::START_SHAPE_TEST_LOS_PROBE',{x=q.x,y=q.y,z=q.z+1.5},{x=q.x,y=q.y,z=q.z-1.5},17,me(),7)
+ if type(id)~='number'or id==0 then return nil end
+ for i=1,8 do
+  local status=call('SHAPETEST::GET_SHAPE_TEST_RESULT',id,hit,impact,normal,found,true)
+  if status==2 then
+   local yes,ent,point=hit:i32(0),found:entity(0),impact:vector(0)
+   if yes~=0 and ent==entity and vec(point)then return point.z end
+   return nil
+  elseif status~=1 then return nil end
+  vh.wait(0)
+ end
+ return nil
+end
+local function spawnRaisedPiece(name,origin,heading)
+ if not vh.find_model or not vh.spawn_object then return nil end
+ local key,kind=vh.find_model(name);if not key or kind~='object'then return nil end
+ local here=position(me());if not here or dist(here,origin)<1.8 then return nil end
+ local o=vh.spawn_object(key,origin);if not o then return nil end
+ if vh.entity_owner(o,structureTag)~=true then pcall(vh.delete_entity,o);return nil end
+ call('ENTITY::SET_ENTITY_HEADING',o,heading)
+ call('ENTITY::FREEZE_ENTITY_POSITION',o,true)
+ if vh.wait then vh.wait(0)end
+ local p=position(o)
+ if not p or dist(p,origin)>1.3 then call('ENTITY::SET_ENTITY_COORDS',o,origin,false,false,false,false,-1.0);if vh.wait then vh.wait(0)end;p=position(o)end
+ if not p or dist(p,origin)>1.3 then pcall(vh.delete_entity,o);return nil end
+ return o
+end
+local function stopRaised(v,s,r,reason,keep)
+ if r.trip then pcall(function()r.trip:stop()end)end
+ if r.who then pcall(function()r.who:remove()end);r.who=nil end
+ if r.vehicle then removeCar(r.vehicle);r.vehicle=nil end
+ if not keep then for _,o in pairs(r.pieces)do if vh.entity_owner(o)==structureTag then pcall(vh.delete_entity,o)end end;r.pieces={}end
+ r.failed=true;s.siteReady=false
+ vh.log('IBRA elevated check failed: '..v.id..' '..reason);notify('المنصة لم تجتز الفحص: '..reason..' — المشروع لن يشغل الزوار تلقائياً')
+end
+local function finishRaised(v,s,r)
+ local p=s.raisedPlan
+ s.spot.z=p.top;s.siteGround=p.top;s.siteReady=true
+ local function point(side,forward)local q=shift(s.spot,p.dx,p.dy,side,forward);q.z=p.top;return q end
+ s.office=point(-p.w*.50,-p.d*.25)
+ if v.id=='dealer'then s.intake=point(-p.w*.6,-p.d+3);s.handoff=point(p.w*.6,p.d-3);s.testDrive=point(0,p.d-4);s.exit=p.access[2].lower
+ else s.exit=p.access[2].lower end
+ r.complete=true;save();vh.log('IBRA elevated platform and access verified: '..v.id);notify('تم تأكيد تصادم المنصة ومسار الصعود للمشروع')
+end
+local function raisedTick(v,s,now)
+ local p=s.raisedPlan;if not p or type(p)~='table'or type(p.access)~='table'or type(p.nx)~='number'or type(p.ny)~='number'or p.nx*p.ny>20 then return end
+ local r=raisedRuntime[v.id]
+ if not r then r={pieces={},index=1,access=1,phase='deck',at=now};raisedRuntime[v.id]=r end
+ if r.failed or r.complete then return end
+ if r.phase=='deck'then
+  local i=r.index
+  if i>p.nx*p.ny then r.phase='access';return end
+  local x=(i-1)%p.nx;local y=math.floor((i-1)/p.nx)
+  local center=shift(s.spot,p.dx,p.dy,(x-(p.nx-1)*.5)*p.dim.w,(y-(p.ny-1)*.5)*p.dim.d);center.z=p.top
+  local origin=shift(center,p.dx,p.dy,-p.dim.cx,-p.dim.cy);origin.z=p.top-p.dim.top
+  local here=position(me());if here and dist(here,origin)<2.2 then return end
+  local o=spawnRaisedPiece(p.model,origin,p.heading)
+  if not o then return stopRaised(v,s,r,'تعذر تركيب قطعة الأرضية',false)end
+  r.pieces['deck'..i]=o
+  local z=raySurface(center,o)
+  if not z or math.abs(z-p.top)>.28 then return stopRaised(v,s,r,'سطح الأرضية غير قابل لتأكيد التصادم',false)end
+  r.index=i+1;vh.log('IBRA raised deck collision: '..v.id..' tile='..i)
+ elseif r.phase=='access'then
+  local a=p.access[r.access]
+  if not a then r.phase='pedtest';r.at=now;return end
+  local here=position(me());if here and dist(here,a.pos)<2.2 then return end
+  local o=spawnRaisedPiece(a.model,a.pos,a.heading)
+  if not o then return stopRaised(v,s,r,'تعذر تركيب ممر الصعود',false)end
+  r.pieces['access'..r.access]=o
+  local function verify()
+   local lo={x=a.lower.x+(a.upper.x-a.lower.x)*.12,y=a.lower.y+(a.upper.y-a.lower.y)*.12,z=a.lower.z+.15}
+   local hi={x=a.lower.x+(a.upper.x-a.lower.x)*.88,y=a.lower.y+(a.upper.y-a.lower.y)*.88,z=a.targetZ}
+   local z1,z2=raySurface(lo,o),raySurface(hi,o)
+   return z1 and z2 and math.abs(z1-a.lower.z)<.55 and math.abs(z2-a.targetZ)<.5 and z2>z1
+  end
+  if not verify()then call('ENTITY::SET_ENTITY_HEADING',o,a.heading+math.pi);if vh.wait then vh.wait(0)end;if not verify()then return stopRaised(v,s,r,'الممر لا يتطابق مع الأرض والمنصة',false)end end
+  vh.log('IBRA raised access collision: '..v.id..' '..a.kind);r.access=r.access+1
+ elseif r.phase=='pedtest'then
+  local a=v.id=='dealer'and p.access[3]or p.access[1]
+  if not r.who then
+   local here=position(me());if here and dist(here,a.lower)<3 then return end
+   r.who=npc.spawn('a_m_y_aa_genpop_casual_mixed_mid_00',a.lower,{side='neutral',name='IBRA Access Test'})
+   if not r.who then return stopRaised(v,s,r,'تعذر اختبار مسار المشاة',true)end
+   local q=shift(s.spot,p.dx,p.dy,0,0);q.z=p.top
+   r.progress=nil;r.at=now
+   r.trip=nav.walk(r.who.ped,q,{radius=2,height=.6,timeout_ms=45000})
+   if not r.trip then return stopRaised(v,s,r,'الملاحة لا تدعم الدرج الجديد',true)end
+  else
+   local st=r.trip:state()
+   if st=='arrived'then
+    local at=r.who:pos();if not at or math.abs(at.z-p.top)>.75 then return stopRaised(v,s,r,'المشاة لم يصلوا إلى سطح المنصة',true)end
+    r.who:remove();r.who=nil;r.trip=nil
+    if v.id=='dealer'then r.phase='cartest';r.at=now else finishRaised(v,s,r)end
+   elseif st~='going'or now-r.at>55000 then return stopRaised(v,s,r,'الملاحة لا تدعم صعود الدرج',true)end
+  end
+ elseif r.phase=='cartest'then
+  if not r.vehicle then
+   local a=p.access[1];local here=position(me());if here and dist(here,a.lower)<5 then return end
+   local key=availableCar('banshee');if not key then return stopRaised(v,s,r,'سيارة اختبار غير متاحة',true)end
+   r.vehicle=trySpawnCar(key,a.lower,a.heading,false)
+   if not r.vehicle then return end
+   r.who=npc.spawn('s_m_x_aa_shopkeepercarsales_00',a.lower,{side='neutral',name='IBRA Ramp Test'})
+   if not r.who then return stopRaised(v,s,r,'تعذر اختبار السائق',true)end
+   call('PED::SET_PED_INTO_VEHICLE',r.who.ped,r.vehicle,-1)
+   local target=shift(s.spot,p.dx,p.dy,0,0);target.z=p.top
+   r.trip=nav.drive(r.who.ped,r.vehicle,target,{offroad=true,radius=2.5,height=.85,speed=5,timeout_ms=50000});r.at=now
+   if not r.trip then return stopRaised(v,s,r,'مسار قيادة الرمبة غير مدعوم',true)end
+  else
+   local st=r.trip:state()
+   if st=='arrived'then
+    local at=position(r.vehicle);if not at or math.abs(at.z-p.top)>1.0 then return stopRaised(v,s,r,'السيارة لم تصل فعلياً إلى المنصة',true)end
+    r.who:remove();r.who=nil;removeCar(r.vehicle);r.vehicle=nil;r.trip=nil;finishRaised(v,s,r)
+   elseif st~='going'or now-r.at>60000 then return stopRaised(v,s,r,'لم يجتز السائق الرمبة',true)end
+  end
+ end
 end
 local siteRetry={}
 local function placeStructure(v,s,a,now)
@@ -620,7 +845,7 @@ local function placeStructure(v,s,a,now)
  local radius=math.max(dim.w,dim.d)*.5
  if math.abs(side)+radius>shape.w or math.abs(forward)+radius>shape.d then vh.log('IBRA structure does not fit: '..a[2]);return false end
  local q=shift(s.spot,shape.dx,shape.dy,side,forward)
- local h=groundSample(q);if not h or math.abs(h-s.siteGround)>1.15 then return false end
+ local h=s.raised and s.siteReady and s.siteGround or groundSample(q);if not h or math.abs(h-s.siteGround)>1.15 then return false end
  q.z=h-dim.base;local here=position(me())
  if not here or dist(q,here)<math.max(3,radius+1.5)or dist(q,s.entry)<radius+2.5 or dist(q,exitPoint(s))<radius+2.5 or not entitySpacing(q,math.min(4,radius+1.4))then return false end
  if not clearGround({x=q.x,y=q.y,z=h},math.min(1.5,radius)) then return false end
@@ -1034,6 +1259,11 @@ local function tick()
  if closing or suspended or not safe() then clean();return end
  local pos=position(me());if not pos then clean();return end
  mapTick(pos)
+ for _,v in ipairs(venues)do
+  local s=state.venues[v.id];local r=raisedRuntime[v.id]
+  if s.raised and s.owned and s.enabled and s.raisedPlan and s.spot and dist(pos,s.spot)<65 and activeHours(v)then raisedTick(v,s,vh.game_time())
+  elseif r then clearSite(v.id)end
+ end
  local nearby={}
  for _,v in ipairs(venues)do
   local s=state.venues[v.id]
@@ -1133,4 +1363,4 @@ vh.after(0,function()
  if vh.entities_owned then for _,name in ipairs({tag,furnishingTag,structureTag,rentalTag})do local ok,list=pcall(vh.entities_owned,name);if ok and type(list)=='table'then for _,e in ipairs(list)do if vh.entity_owner(e)==name then pcall(vh.delete_entity,e)end end end end end
  for _,v in ipairs(venues)do marker(v)end
 end)
-vh.log('IBRA Business 0.3.0 loaded (new-site survey and modular construction); use ViceMenu > Lua mods')
+vh.log('IBRA Business 0.3.1 loaded (raised platform and verified access); use ViceMenu > Lua mods')

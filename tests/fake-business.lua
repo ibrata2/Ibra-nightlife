@@ -1,5 +1,5 @@
 -- Integration tests for independently simulated gameplay. No live game claims.
-local now=0; local hour=21;local pos={x=0,y=0,z=0};local saved={balance=1000000,venues={},earned=0,spent=0,visits=0,cap=3,voices=true};local scene='free';local swimming=false;local spawned={};local notices={};local timer;local events={};local unload;local pages={};local markers={};local markerCount=0;local rejectMarker=1;local logs={};local drinks,dances,browse,inspect,swims,drives,entered=0,0,0,0,0,0,0;local cars={};local objects={};local blockedSite=false;local staffSpawned=0;local frames;local entryAnimations=0;local conversations=0;local checkedCars={}
+local now=0; local hour=21;local pos={x=0,y=0,z=0};local saved={balance=1000000,venues={},earned=0,spent=0,visits=0,cap=3,voices=true};local scene='free';local swimming=false;local spawned={};local notices={};local timer;local events={};local unload;local pages={};local markers={};local markerCount=0;local rejectMarker=1;local logs={};local drinks,dances,browse,inspect,swims,drives,entered=0,0,0,0,0,0,0;local cars={};local objects={};local blockedSite=false;local raisedTest=false;local ray=nil;local staffSpawned=0;local frames;local entryAnimations=0;local conversations=0;local checkedCars={}
 local function copy(x)if type(x)~='table'then return x end;local r={};for k,v in pairs(x)do r[k]=copy(v)end;return r end
 local function page(name)local p={items={}};function p:clear()self.items={}end;function p:info()end;function p:action(s,f)self.items[s]=f end;function p:toggle(s,b,f)self.items[s]=f end;function p:choice(s,o,i,f)self.items[s]=f end;function p:link()end;pages[name]=p;return p end
 vh={page=page,store={get=function(k,d)return copy(saved or d)end,set=function(k,v)saved=copy(v)end},
@@ -21,11 +21,29 @@ vh={page=page,store={get=function(k,d)return copy(saved or d)end,set=function(k,
  if n=='TASK::TASK_TURN_PED_TO_FACE_ENTITY'then return end
  if n=='TASK::TASK_WANDER_AND_CONVERSE_WITH_PED'then conversations=conversations+1;return end
  if n=='MISC::IS_POSITION_OCCUPIED'then return blockedSite end
- if n=='MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD'then a[1].f=p.z-12;a[2].v={x=0,y=0,z=1};return true end
- if n=='MISC::GET_MODEL_DIMENSIONS'then a[1].v={x=-.8,y=-.8,z=0};a[2].v={x=.8,y=.8,z=(tostring(p):find('floor')and .15 or 1.4)};return end
+ if n=='MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD'then a[1].f=raisedTest and (p.x>90 and .35 or 0)or p.z-12;a[2].v={x=0,y=0,z=raisedTest and .8 or 1};return true end
+ if n=='MISC::GET_MODEL_DIMENSIONS'then
+  local w,d,h=.8,.8,1.4
+  if raisedTest and (p=='prop_am_platform_01a'or p:find('aph1b_floor'))then w,d,h=4,4,.2
+  elseif raisedTest and (p:find('stairs')or p:find('step_platform'))then w,d,h=1,1.5,.75
+  elseif raisedTest and p:find('ramp')then w,d,h=1.5,2.5,.9
+  elseif p:find('floor')then h=.15 end
+  a[1].v={x=-w,y=-d,z=0};a[2].v={x=w,y=d,z=h};return end
+ if n=='SHAPETEST::START_SHAPE_TEST_LOS_PROBE'then ray={from=p,to=a[1]};return 1 end
+ if n=='SHAPETEST::GET_SHAPE_TEST_RESULT'then
+  local best,dist2
+  for _,o in ipairs(objects)do if not o.deleted and o.owner=='IBRA NIGHTLIFE site kit'then local dx,dy=o.where.x-ray.from.x,o.where.y-ray.from.y;local z=dx*dx+dy*dy;if not dist2 or z<dist2 then best=o;dist2=z end end end
+  if not best then a[1].f=0;return 2 end
+  local h=best.where.z+.2
+  if best.name:find('stairs')or best.name:find('step_platform')then
+   local hd=best.heading or 0;local along=(ray.from.x-best.where.x)*math.sin(hd)+(ray.from.y-best.where.y)*math.cos(hd)
+   h=best.where.z+.75*math.max(0,math.min(1,.5+along/3))
+  end
+  a[1].f=1;a[2].v={x=ray.from.x,y=ray.from.y,z=h};a[4].e=best;return 2
+ end
  if n=='VEHICLE::GET_CLOSEST_VEHICLE'then for _,c in ipairs(cars)do if not c.deleted and c.where then local dx,dy,dz=c.where.x-p.x,c.where.y-p.y,c.where.z-p.z;if dx*dx+dy*dy+dz*dz<a[1]*a[1]then return c end end end;return nil end
  if n=='ENTITY::FREEZE_ENTITY_POSITION'then p.frozen=a[1];return end
- if n=='ENTITY::SET_ENTITY_HEADING'then return end
+ if n=='ENTITY::SET_ENTITY_HEADING'then p.heading=a[1];return end
  if n=='VEHICLE::SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER'then return end
  if n=='ENTITY::SET_ENTITY_COORDS'then p.where=copy(a[1]);return end
  if n=='TASK::TASK_ENTER_VEHICLE'then p.car=a[1];a[1].driver=p;entryAnimations=entryAnimations+1;return end
@@ -43,7 +61,7 @@ vh={page=page,store={get=function(k,d)return copy(saved or d)end,set=function(k,
  marker_add=function(q)if rejectMarker>0 then rejectMarker=rejectMarker-1;return nil end;markerCount=markerCount+1;markers[markerCount]={pos=copy(q)};return markerCount end,
  marker_remove=function(i)markers[i]=nil;return true end,text_label=function()return true end,marker_name=function(i,n)markers[i].label=n;return true end,marker_colour=function(i,c)markers[i].colour=c;return true end,marker_scale=function()return true end,
  audio={play_at=function()return 1 end,playing=function()return false end,stop=function()return true end},
- buffer=function(n)return{f=0,v={x=0,y=0,z=0},f32=function(self)return self.f end,vector=function(self)return self.v end}end,model_hash=function(n)return n end,
+ native_id=function()return 1 end,wait=function()end,buffer=function(n)return{f=0,v={x=0,y=0,z=0},f32=function(self)return self.f end,i32=function(self)return self.f end,entity=function(self)return self.e end,vector=function(self)return self.v end}end,model_hash=function(n)return n end,
  find_model=function(n)return n,(n:match('^prop_')or n:match('^mint_')or n:match('^prefab_'))and'object'or'vehicle'end,
  spawn_vehicle=function(n,q,h)
  for _,c in ipairs(cars)do if not c.deleted then local dx,dy,dz=c.where.x-q.x,c.where.y-q.y,c.where.z-q.z;assert(dx*dx+dy*dy+dz*dz>=6.1*6.1,'no stacked vehicles')end end
@@ -55,12 +73,12 @@ vh={page=page,store={get=function(k,d)return copy(saved or d)end,set=function(k,
 package.preload.npc=function()return{spawn=function(m,at)
  local w={model=m,ped={wet=at.z<0,where=copy(at)},aliveFlag=true,where=copy(at)};if m:match('^s_')then staffSpawned=staffSpawned+1 end
  spawned[#spawned+1]=w
- function w:alive()return self.aliveFlag end;function w:pos()return self.where end
+ function w:alive()return self.aliveFlag end;function w:pos()return self.ped.where or self.where end
  function w:remove()self.aliveFlag=false;return true end
  function w:go(p,opts)self.where=copy(p);self.ped.where=copy(p);if self.on_arrive then self.on_arrive(self)end;return true end
  function w:leave()self.aliveFlag=false;return true end
  return w end}end
-package.preload.nav=function()return {road=function(p)return{pos=copy(p),heading=0}end,drive=function(p,c,at,opts)drives=drives+1;c.where=copy(at);return {state=function()return 'arrived'end,stop=function()end}end}end
+package.preload.nav=function()return {road=function(p)return{pos=copy(p),heading=0}end,walk=function(p,at,opts)p.where=copy(at);return {state=function()return 'arrived'end,stop=function()end}end,drive=function(p,c,at,opts)drives=drives+1;c.where=copy(at);p.where=copy(at);return {state=function()return 'arrived'end,stop=function()end}end}end
 local function run()dofile('scripts/ibra-nightlife/main.lua')end
 local function press(n,l,...)assert(pages[n],n);local f=pages[n].items[l];assert(f,l);f(...)end
 local function tick(n)for i=1,n do now=now+4000;timer()end end
@@ -94,5 +112,18 @@ press(club,'Sell business / بيع المشروع ($180000)')
 assert(not saved.venues.club.owned and not saved.venues.club.entry and not saved.venues.club.spot and saved.balance==oldBalance+180000 and saved.venues.club.visits==oldVisits and saved.venues.club.sales==1,'sell, clear location, full refund and preserve visits')
 for _,m in pairs(markers)do assert(m.label~='IBRA_NIGHTLIFE_CLUB','old venue marker removed')end
 setup(club,900);assert(saved.venues.club.owned and saved.venues.club.entry.x==900 and saved.balance==oldBalance,'repurchase at new address')
+-- Raised platform planning over sloped terrain; business remains gated before path verification.
+raisedTest=true;pos={x=75,y=-10,z=0}
+press(disco,'Elevated site / منصة مرتفعة فوق العائق',true)
+press(disco,'Space size / حجم المساحة',1)
+press(disco,'Clearance above highest point / ارتفاع فوق أعلى نقطة',2)
+press(disco,'Survey and prepare site / فحص وتجهيز أرض المشروع')
+assert(saved.venues.disco.raisedPlan and not saved.venues.disco.siteReady,'raised site plans but is not yet verified')
+press(disco,'Open / فتح المشروع',true);tick(16)
+local deckProof=0;for _,l in ipairs(logs)do if l:find('raised deck collision: disco',1,true)then deckProof=deckProof+1 end end
+assert(deckProof>0,'real collision API checked on raised tile in simulation')
+-- A failed access check leaves the business closed to guests; no claim of movement based on a plan.
+if saved.venues.disco.siteReady then local saw=false;for _,l in ipairs(logs)do if l:find('elevated platform and access verified: disco',1,true)then saw=true end end;assert(saw,'ready requires full proof')end
+raisedTest=false
 for _,l in ipairs(logs)do assert(not l:find('exception') and not l:find('tick stopped') and not l:find('skipped'),l)end
 print('PASS: seven venue types; >5 guests; continuous visits; independent hours; activity tasks; cars arrive and leave; stock sales and trade-ins; market restocking; hotel reservations; mission cleanup and persistence')
