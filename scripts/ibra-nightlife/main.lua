@@ -34,9 +34,20 @@ for _,v in ipairs(venues) do
  local stock={}
  if type(r.stock)=='table' then for k,n in pairs(r.stock) do if type(k)=='string' and #k<=40 then stock[k]=number(n,0,0,100000) end end end
  if v.id=='dealer' and r.stock==nil then stock={banshee=2,comet=2,sultan=2,buffalo=2} end
+ local inventory={};local assetSeq=number(r.assetSeq,0,0,1000000000)
+ if v.id=='dealer' then
+  local counts={}
+  if type(r.inventory)=='table' then for id,z in pairs(r.inventory)do
+   if type(id)=='string' and type(z)=='table' and type(z.model)=='string' and #z.model<=40 and (counts[z.model]or 0)<(stock[z.model]or 0)then
+    inventory[id]={id=id,model=z.model,plate=type(z.plate)=='string' and z.plate:sub(1,8)or nil,parts=type(z.parts)=='table' and z.parts or {},owner='IBRA',cost=number(z.cost,3500,0,1000000)}
+    counts[z.model]=(counts[z.model]or 0)+1
+   end
+  end end
+  for model,n in pairs(stock)do for i=(counts[model]or 0)+1,math.min(n,1000)do assetSeq=assetSeq+1;local id='IBRA-'..assetSeq;inventory[id]={id=id,model=model,owner='IBRA',cost=3500,parts={}}end end
+ end
  local seats={};if type(r.seats)=='table' then for i=1,8 do local z=r.seats[tostring(i)];if type(z)=='table' and vec(z.pos) then seats[tostring(i)]={pos=vec(z.pos),heading=tonumber(z.heading)or 0} end end end
  local slotList={};if type(r.parking)=='table' then for i=1,12 do local x=r.parking[tostring(i)];if type(x)=='table' and vec(x.pos) then slotList[tostring(i)]={pos=vec(x.pos),heading=tonumber(x.heading) or 0} end end end
- state.venues[v.id]={owned=r.owned==true,enabled=r.enabled==true,entry=vec(r.entry),spot=vec(r.spot),water=vec(r.water),room=vec(r.room),exit=vec(r.exit),office=vec(r.office),lotEnd=vec(r.lotEnd),furnish=r.furnish~=false,staffEnabled=r.staffEnabled~=false,layoutSize=number(r.layoutSize,2,1,3),ticket=number(r.ticket,v.ticket,0,500),dress=number(r.dress,1,1,6),income=number(r.income,0,0,1000000000),visits=number(r.visits,0,0,1000000000),
+ state.venues[v.id]={owned=r.owned==true,enabled=r.enabled==true,entry=vec(r.entry),spot=vec(r.spot),water=vec(r.water),room=vec(r.room),exit=vec(r.exit),office=vec(r.office),lotEnd=vec(r.lotEnd),furnish=r.furnish~=false,staffEnabled=r.staffEnabled~=false,layoutSize=number(r.layoutSize,2,1,3),intake=vec(r.intake),handoff=vec(r.handoff),inventory=inventory,assetSeq=assetSeq,receipts=type(r.receipts)=='table' and r.receipts or {},ticket=number(r.ticket,v.ticket,0,500),dress=number(r.dress,1,1,6),income=number(r.income,0,0,1000000000),visits=number(r.visits,0,0,1000000000),
   open=number(r.open,v.open,0,23),close=number(r.close,v.close,0,23),stock=stock,parking=slotList,seats=seats,sold=number(r.sold,0,0,1000000000),bought=number(r.bought,0,0,1000000000),bookings=number(r.bookings,0,0,1000000000),sales=number(r.sales,0,0,1000000000),refunds=number(r.refunds,0,0,1000000000),goods=number(r.goods,50,0,100000),expenses=number(r.expenses,0,0,1000000000),roomRate=number(r.roomRate,120,25,500)}
 end
 local function save() local ok,err=pcall(vh.store.set,'business_v1',state); if not ok then vh.log('IBRA storage error: '..tostring(err)); return false end; return true end
@@ -57,7 +68,7 @@ local function activeHours(v)
  if s.open<s.close then return h>=s.open and h<s.close end
  return h>=s.open or h<s.close
 end
-local guests,marks,nearBy={}, {}, {};local displays={};local furniture={};local staff={};local autoSeats={};local reservedSpawn={};local serial=0;local fps=0;local frames=0;local sample;local ceiling=6;local lastAdapt=0;local busy=false; local suspended=false; local closing=false; local audioId; local lastSound=-100000
+local guests,marks,nearBy={}, {}, {};local displays={};local furniture={};local staff={};local reservedSlots={};local inTransit={};local autoSeats={};local reservedSpawn={};local serial=0;local fps=0;local frames=0;local sample;local ceiling=6;local lastAdapt=0;local busy=false; local suspended=false; local closing=false; local audioId; local lastSound=-100000
 local function sound(file,at)
  if not file or not state.voices or not vh.audio or not at or vh.game_time()-lastSound<6000 then return end
  if audioId and vh.audio.playing(audioId) then return end
@@ -73,10 +84,14 @@ local function removeFurnishing(o)
 end
 local function cleanLayout(id)
  for k,o in pairs(furniture)do if not id or o.id==id then removeFurnishing(o.entity);furniture[k]=nil end end
- for k,w in pairs(staff)do if not id or w.id==id then pcall(function()w.who:remove()end);staff[k]=nil end end
+ for k,w in pairs(staff)do if not id or w.id==id then
+  local j=w.job;if j then if j.trip then pcall(function()j.trip:stop()end)end;if j.slot then reservedSlots[j.slot]=nil;displays[j.slot]=nil end;if j.asset then inTransit[j.asset.id]=nil end;if j.g then j.g.failed=true end;removeCar(j.car)end
+  pcall(function()w.who:remove()end);staff[k]=nil
+ end end
  if id then autoSeats[id]=nil else autoSeats={} end
 end
 local function retire(g)
+ for _,r in pairs(staff)do if r.talking==g then r.talking=nil end end
  if g.selectedRecord and g.selectedRecord.reserved==g then g.selectedRecord.reserved=nil;call('ENTITY::FREEZE_ENTITY_POSITION',g.selectedRecord.entity,true)end
  if g.seat then g.seat=nil end
  if g.trip then pcall(function() g.trip:stop()end) end
@@ -175,7 +190,7 @@ local function sell(v)
  salePending[v.id]=nil
  local before={};for k,val in pairs(s)do before[k]=val end
  local previousBalance,previousRefunds=state.balance,state.refunds
- s.owned=false;s.enabled=false;s.entry=nil;s.spot=nil;s.water=nil;s.room=nil;s.exit=nil;s.office=nil;s.lotEnd=nil;s.parking={};s.seats={}
+ s.owned=false;s.enabled=false;s.entry=nil;s.spot=nil;s.water=nil;s.room=nil;s.exit=nil;s.office=nil;s.lotEnd=nil;s.intake=nil;s.handoff=nil;s.parking={};s.seats={}
  s.sales=s.sales+1;s.refunds=s.refunds+v.cost
  state.balance=state.balance+v.cost;state.refunds=state.refunds+v.cost
  if not save() then
@@ -231,6 +246,9 @@ refresh=function()
   end
   if v.id=='dealer' then
    page:info('Sold / مباعة: '..s.sold..' | Bought / مشتراة: '..s.bought)
+   local assets=0;for _ in pairs(s.inventory)do assets=assets+1 end;page:info('ملك IBRA / Inventory: '..assets..' | 168 catalog models / موديلات')
+   page:action('Set trade-in point / حدد مكان استلام السيارات',action(function()if not safe()or not s.spot then return end;local q=position(me());if q and dist(q,s.spot)<45 and call('ENTITY::IS_ENTITY_IN_WATER',me())==false then s.intake=q;save();refresh();notify('تم حفظ مكان الاستلام')end end))
+   page:action('Set vehicle handover point / حدد مكان تسليم السيارات',action(function()if not safe()or not s.spot then return end;local q=position(me());if q and dist(q,s.spot)<45 and dist(q,s.intake or s.entry)>6 and call('ENTITY::IS_ENTITY_IN_WATER',me())==false then s.handoff=q;save();refresh();notify('تم حفظ مكان التسليم')else notify('حدد موقع تسليم يبعد 6 أمتار عن الاستلام')end end))
    page:info('صفوف عرض وممر مركزي / Organised parking rows and central lane')
    page:action('Set end of display row / حدد نهاية صف السيارات',action(function()if not safe()or not s.spot then return end;local q=position(me());if not q or dist(q,s.spot)>45 or dist(q,s.spot)<6 or call('ENTITY::IS_ENTITY_IN_WATER',me())~=false then return notify('حدد نهاية صف خالية قريبة من المعرض')end;s.lotEnd=q;clean(v.id);save();refresh();notify('تم تحديد نهاية الصف')end))
    for _,k in ipairs({'banshee','comet','sultan','buffalo'})do page:info(k..' : '..(s.stock[k] or 0))end
@@ -302,10 +320,12 @@ local scenarios={
 local general=models.bar
 models.dealer=general;models.market=general;models.hotel=general
 local oldVoices={club=true,bar=true,disco=true,beach=true}
-local cars={'banshee','comet','sultan','buffalo','dominator','gauntlet','baller','fugitive'}
+local cars={'banshee','comet','sultan','buffalo','dominator','gauntlet','baller','fugitive','devanity','impaler6','manana','parkland','sentinelclassic2','stanier55','sungrazer','woodland','akane','blista2','vigero3','zion2','arcturus','cypher','dominator7','drafter','fr36','futo','penumbra','penumbraff','vectre','hermes','hustler','slamvan','raiden','schutzen','emerus','thrax','zorrusso','jubilee','paragon','windsor2','buccaneer','chino','deviant','dominator9','dominatorclassic','gauntlet4','gauntlet5','phoenix','ruiner','stallion','transgressor','tulip','tulip2','vamos','bandito','bfinjection4','bison4','dominatorbuggy','marshall','mesa','outlaw','swamp','wastelander','bison','bison1800','bison3800','bison900','bobcatxl','caracara4x4','contender','crawler','declasse500','ganado','kamacho','montagnepu','picador','rancher','rebel','reclaimer','reclaimerclassic','riata','riataclassic','sandkingxt','walton','yosemite','yosemite1500','animus','asterope2','bogan','buffalo6','chavosxs','emperor','feroci','greta','grouse','impaler5','intruder','lowline','meritlx','pmp700','primo','schafter3','schafters','stanier','stanierg2','sugoi','tailgater2','vstr','willard','carbonizzare','comet7','cometretro','coquette','coquette4','elegy','growler','italirsx','jugular','neon','cheetah2','coquette2','infernus2','lasso','mambagt','wymankitcar','furia','tempesta','vitello','aleutian','allander','astron','baller2','baller8','cavalcade3','dorado','dubsta','granger','granger3600lx','gresleyxt','hellion','landstalker2','montagne','montagnexl','reblagts','toros','xls','benson','biff','guardiantx2','hauler','mb210','mule','packer','phantom3','rubble','tiptruck','towtruck','boxville','burrito','journey','minivan','moocher','rumpo','shifter','speedo','spritz','taco','trotter','vivanite','voyager','youga2','yougaxl'}
+local modelCache={}
 local function availableCar(name)
+ if modelCache[name]~=nil then return modelCache[name]or nil end
  if not vh.find_model then return nil end
- local ok,key,kind=pcall(vh.find_model,name);if ok and key and kind=='vehicle'then return key end
+ local ok,key,kind=pcall(vh.find_model,name);if ok and key and kind=='vehicle'then modelCache[name]=key;return key end;modelCache[name]=false
 end
 local function resolveCar(index)
  for i=0,#cars-1 do local name=cars[(index+i-1)%#cars+1];local model=availableCar(name);if model then return name,model end end
@@ -341,7 +361,7 @@ local function clearGround(pos,r)
  local probe={x=pos.x,y=pos.y,z=pos.z+1.35}
  return call('MISC::IS_POSITION_OCCUPIED',probe,r,false,true,true,false,false,nil,false)==false
 end
-local function trySpawnCar(model,pos,heading,checkParking)
+local function trySpawnCar(model,pos,heading,checkParking,asset)
  if not model or not vh.spawn_vehicle or not vh.entity_owner then return nil end
  local here=position(me());if not here or dist(here,pos)<4 or not entitySpacing(pos,6.2)then return nil end
  local close=call('VEHICLE::GET_CLOSEST_VEHICLE',pos,5.8,0,0)
@@ -350,6 +370,7 @@ local function trySpawnCar(model,pos,heading,checkParking)
  local ok,c=pcall(vh.spawn_vehicle,model,pos,heading)
  if ok and c then
   if vh.entity_owner(c,tag)~=true then pcall(vh.delete_entity,c);return nil end
+  if asset and asset.plate and vh.vehicle_plate_set then pcall(vh.vehicle_plate_set,c,asset.plate)end
   if vh.wait then vh.wait(0)end
   local landed=position(c)
   if not landed or dist(landed,pos)>2.0 or not entitySpacing(landed,6.2,c)then
@@ -363,6 +384,7 @@ local function trySpawnCar(model,pos,heading,checkParking)
   if not landed or dist(landed,pos)>2.0 or not entitySpacing(landed,6.2,c)then
    vh.log('IBRA rejected overlapping spawn');removeCar(c);return nil
   end
+  if asset and vh.add_part then for i,k in ipairs(asset.parts or {})do if i>64 then break end;pcall(vh.add_part,c,k)end end
   return c
  end
 end
@@ -391,6 +413,10 @@ local function displayLocations(s)
  end
  return locations
 end
+local function stockAsset(s,name)
+ local shown={};for _,r in pairs(displays)do if r.asset then shown[r.asset.id]=true end end
+ for id,a in pairs(s.inventory)do if a.model==name and not shown[id]and not inTransit[id]then return a end end
+end
 local function showStock(s,locations)
  local inventory={}
  for _,k in ipairs(cars)do if (s.stock[k] or 0)>0 and availableCar(k) then inventory[#inventory+1]=k end end
@@ -399,12 +425,12 @@ local function showStock(s,locations)
  local displayed={};for _,c in pairs(displays)do displayed[c.name]=(displayed[c.name]or 0)+1 end
  for i,slot in ipairs(slots)do
   local loc=locations[slot]
-  if not displays[slot] then
+  if not displays[slot] and not reservedSlots[slot] then
    local name
-   for j=0,#inventory-1 do local candidate=inventory[(i+j-1)%#inventory+1];if (displayed[candidate]or 0)<(s.stock[candidate]or 0) then name=candidate;break end end
+   for j=0,#inventory-1 do local candidate=inventory[(i+j-1)%#inventory+1];if (displayed[candidate]or 0)<(s.stock[candidate]or 0) and stockAsset(s,candidate)then name=candidate;break end end
    if name then
-    local c=trySpawnCar(availableCar(name),loc.pos,loc.heading,loc.auto==true)
-    if c then call('ENTITY::FREEZE_ENTITY_POSITION',c,true);displays[slot]={entity=c,name=name,slot=slot,pos=loc.pos,heading=loc.heading};vh.log('IBRA showroom display: '..slot..' '..name);return end
+    local asset=stockAsset(s,name);local c=asset and trySpawnCar(availableCar(name),loc.pos,loc.heading,loc.auto==true,asset)
+    if c then call('ENTITY::FREEZE_ENTITY_POSITION',c,true);displays[slot]={entity=c,name=name,slot=slot,pos=loc.pos,heading=loc.heading,asset=asset};vh.log('IBRA showroom display: '..slot..' '..name);return end
    end
   end
  end
@@ -477,6 +503,7 @@ end
 local function placeEmployee(v,s,i,now)
  local key=v.id..':employee'..i;local r=staff[key]
  if r and r.who:alive()then
+  if r.job or r.talking then return false end
   if now-r.last>=16000 then
    r.last=now;local nearest;local best=6
    for _,g in ipairs(guests)do if g.id==v.id and g.who:alive() then local d=dist(r.who:pos(),g.who:pos());if d<best then nearest=g;best=d end end end
@@ -536,6 +563,7 @@ local function around(s,index)
 end
 local function walkInto(g,v,s)
  g.phase='walk';g.target=around(s,g.serial)
+ if v.id=='dealer' and g.role=='seller' then local dx,dy=unit(s);g.target=shift(officePosition(s),dx,dy,1.6,0)end
  local function arrive(w)
   if closing or suspended or g.phase~='walk' then return end
   g.phase='activity';g.arrived=vh.game_time();g.activityAt=0;voice(v,g,w:pos())
@@ -578,7 +606,7 @@ local function createGuest(v,s)
   elseif g.car then
    call('PED::SET_PED_INTO_VEHICLE',who.ped,g.car,-1)
    if call('PED::GET_VEHICLE_PED_IS_USING',who.ped,false)==g.car then
-    g.trip=nav.drive(who.ped,g.car,s.entry,{radius=8,speed=9,timeout_ms=40000})
+    g.trip=nav.drive(who.ped,g.car,s.intake or s.entry,{radius=6,speed=9,timeout_ms=40000})
     if g.trip then g.phase='drive';return end
    end
    -- Refusal: no pretend vehicle arrival; retire this visit and retry later.
@@ -605,11 +633,7 @@ end
 local function charge(g,v,s)
  if g.paid or not g.engaged then return end
  local income=0;local expense=0
- if v.id=='dealer' then
-  local model=g.model or select(1,resolveCar(g.serial))
-  if g.role=='seller' then
-   if g.arrivedByCar and model and state.balance>=3500 then expense=3500;s.stock[model]=(s.stock[model]or 0)+1;s.bought=s.bought+1 end
-  else return end -- buyers pay only when seated in the exact inspected display vehicle
+ if v.id=='dealer' then return -- showroom and intake use employee transactions
  elseif v.id=='market' then if s.goods>0 then s.goods=s.goods-1;s.sold=s.sold+1;income=18 end
  elseif v.id=='hotel' then s.bookings=s.bookings+1;income=s.roomRate
  else income=s.ticket end
@@ -660,7 +684,7 @@ local function socialize(g,v,now)
  return false
 end
 local function carRecordLive(r,s)
- return r and displays[r.slot]==r and (s.stock[r.name]or 0)>0 and call('ENTITY::DOES_ENTITY_EXIST',r.entity)==true
+ return r and displays[r.slot]==r and r.asset and s.inventory[r.asset.id]~=nil and (s.stock[r.name]or 0)>0 and call('ENTITY::DOES_ENTITY_EXIST',r.entity)==true
 end
 local function inspectNext(g,s,now)
  local records={}
@@ -689,10 +713,13 @@ local function chooseDisplay(g,s,now)
  table.sort(options,function(a,b)return a.slot<b.slot end)
  if #options==0 then g.checked={};g.inspections=0;g.phase='activity';return end
  local r=options[(g.serial%#options)+1]
- r.reserved=g;g.selectedRecord=r;g.phase='showroom_pay';g.inspectAt=now
+ r.reserved=g;g.selectedRecord=r;g.phase='showroom_office';g.inspectAt=now
  vh.log('IBRA showroom selected '..r.slot..' '..r.name)
+ local dx,dy=unit(s);local q=shift(officePosition(s),dx,dy,1.8,0)
  call('TASK::CLEAR_PED_TASKS',g.who.ped,true,false)
- call('TASK::TASK_START_SCENARIO_IN_PLACE_HASH',g.who.ped,0xFED8352F,-1,true,0,call('ENTITY::GET_ENTITY_HEADING',g.who.ped)or 0,false)
+ g.who.on_arrive=function()g.phase='showroom_negotiate';g.dealAt=nil end
+ g.who.on_give_up=function()r.reserved=nil;g.selectedRecord=nil;g.phase='activity'end
+ if not g.who:go(q,{radius=1.5,height=2,timeout_ms=25000})then r.reserved=nil;g.selectedRecord=nil;g.phase='activity'end
 end
 local function finishPurchase(g,s,now)
  local r=g.selectedRecord
@@ -705,15 +732,159 @@ local function finishPurchase(g,s,now)
  local trip=nav.drive(g.who.ped,r.entity,dest,{radius=8,speed=9,timeout_ms=45000})
  if not trip then r.reserved=nil;call('ENTITY::FREEZE_ENTITY_POSITION',r.entity,true);g.selectedRecord=nil;call('TASK::TASK_LEAVE_ANY_VEHICLE',g.who.ped,0,0);g.failed=true;return end
  -- The customer is in the EXACT selected display vehicle and driving task accepted.
- local oldBalance,oldEarned,oldIncome,oldSold,oldStock,oldVisits,oldTotal=state.balance,state.earned,s.income,s.sold,s.stock[r.name],s.visits,state.visits
- state.balance=state.balance+6500;state.earned=state.earned+6500;s.income=s.income+6500;s.stock[r.name]=s.stock[r.name]-1;s.sold=s.sold+1;s.visits=s.visits+1;state.visits=state.visits+1
+ local asset=r.asset;local oldBalance,oldEarned,oldIncome,oldSold,oldStock,oldVisits,oldTotal=state.balance,state.earned,s.income,s.sold,s.stock[r.name],s.visits,state.visits
+ state.balance=state.balance+6500;state.earned=state.earned+6500;s.income=s.income+6500;s.stock[r.name]=s.stock[r.name]-1;s.sold=s.sold+1;s.visits=s.visits+1;state.visits=state.visits+1;s.inventory[asset.id]=nil
+ local receipt={id=asset.id,model=asset.model,plate=asset.plate,kind='sale',amount=6500,owner='customer'};s.receipts[#s.receipts+1]=receipt
  if not save() then
-  state.balance=oldBalance;state.earned=oldEarned;s.income=oldIncome;s.sold=oldSold;s.stock[r.name]=oldStock;s.visits=oldVisits;state.visits=oldTotal
+  state.balance=oldBalance;state.earned=oldEarned;s.income=oldIncome;s.sold=oldSold;s.stock[r.name]=oldStock;s.visits=oldVisits;state.visits=oldTotal;s.inventory[asset.id]=asset;s.receipts[#s.receipts]=nil
   trip:stop();r.reserved=nil;g.selectedRecord=nil;g.failed=true;return
  end
+ if #s.receipts>200 then table.remove(s.receipts,1)end
  displays[r.slot]=nil;r.reserved=nil;g.selectedRecord=nil;g.purchasedCar=r.entity;g.trip=trip;g.paid=true;g.phase='buyerdrive';g.exitAt=now
- vh.log('IBRA showroom purchase confirmed: '..r.name..' same display vehicle; driving away')
- notify('إبرا: +$6500 مبيعات سيارة '..r.name)
+ vh.log('IBRA showroom purchase confirmed: '..r.name..' same display vehicle; driving away; receipt '..asset.id)
+ call('VEHICLE::SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER',r.entity,false)
+ notify('إبرا: +$6500 مبيعات سيارة '..r.name..' | إيصال '..asset.id)
+end
+-- Staff-mediated trade desk and physical handover. Receipts/ownership belong to the mod ledger.
+local function deskStaff(g)
+ for _,r in pairs(staff)do if r.id=='dealer' and r.who:alive() and not r.job and (not r.talking or r.talking==g)then r.talking=g;return r end end
+end
+local function returnStaff(r,s,now)
+ r.job=nil;r.talking=nil;r.last=now
+ local dx,dy=unit(s);local q=shift(officePosition(s),dx,dy,-1.5,-1.2)
+ r.who.on_arrive=nil;r.who.on_give_up=nil
+ pcall(function()r.who:go(q,{radius=1.5,height=2,timeout_ms=30000})end)
+end
+local function failJob(r,s,now)
+ local j=r.job;if not j then return end
+ if j.trip then pcall(function()j.trip:stop()end)end
+ if j.slot then reservedSlots[j.slot]=nil end
+ if j.asset then inTransit[j.asset.id]=nil end
+ if j.kind=='delivery' then
+  local d=j.record;if d then displays[d.slot]=nil;d.reserved=nil end
+  if j.g then j.g.selectedRecord=nil;j.g.failed=true end
+ end
+ call('TASK::TASK_LEAVE_ANY_VEHICLE',r.who.ped,0,0)
+ removeCar(j.car)
+ vh.log('IBRA employee transfer unavailable; inventory retained: '..j.kind)
+ returnStaff(r,s,now)
+end
+local function assignVehicle(r,j,now)
+ local q=position(j.car)
+ if not q or not r.who:alive()then return false end
+ r.job=j;r.talking=nil;j.phase='walk';j.at=now
+ r.who.on_arrive=function()if r.job==j then j.phase='enter';j.at=vh.game_time();j.issued=false end end
+ r.who.on_give_up=function()if r.job==j then j.phase='failed'end end
+ call('TASK::CLEAR_PED_TASKS',r.who.ped,true,false)
+ if not r.who:go(q,{radius=2.2,height=2,timeout_ms=35000})then j.phase='failed'end
+ return true
+end
+local function vacantSlot(s)
+ local loc=displayLocations(s);local names={};for k in pairs(loc)do names[#names+1]=k end;table.sort(names)
+ for _,k in ipairs(names)do local p=loc[k];if not displays[k]and not reservedSlots[k]and entitySpacing(p.pos,6.2)and (not p.auto or clearGround(p.pos,1.25))then return k,p end end
+end
+local function recordIntake(g,s,now)
+ if not g.arrivedByCar or not g.car or not g.model or call('ENTITY::DOES_ENTITY_EXIST',g.car)~=true then startExit(g,s);return end
+ if state.balance<3500 then startExit(g,s);return end
+ local slot,loc=vacantSlot(s)
+ if not slot then for _,r in pairs(staff)do if r.talking==g then r.talking=nil end end;g.dealAt=nil;if now-g.arrived>120000 then startExit(g,s)end;return end
+ local r=deskStaff(g);if not r then if now-g.arrived>100000 then startExit(g,s)end;return end
+ if dist(g.who:pos(),r.who:pos())>6 then
+  if now-g.arrived>100000 then r.talking=nil;startExit(g,s)end;return
+ end
+ if not g.dealAt then
+  g.dealAt=now;call('TASK::TASK_TURN_PED_TO_FACE_ENTITY',g.who.ped,r.who.ped,2500,0.0,0.0,0.0)
+  call('TASK::TASK_TURN_PED_TO_FACE_ENTITY',r.who.ped,g.who.ped,2500,0.0,0.0,0.0)
+  notify('زبون يتفاوض مع موظف إبرا لبيع '..g.model);vh.log('IBRA intake negotiation: '..g.model);return
+ end
+ if now-g.dealAt<8000 then return end
+ if displays[slot]or reservedSlots[slot]then r.talking=nil;g.dealAt=nil;return end
+ local oldSeq=s.assetSeq;local id='IBRA-'..(s.assetSeq+1);s.assetSeq=s.assetSeq+1
+ local asset={id=id,model=g.model,owner='IBRA',cost=3500,parts={}}
+ if vh.vehicle_plate then local ok,plate=pcall(vh.vehicle_plate,g.car);if ok and type(plate)=='string'then asset.plate=plate end end
+ if vh.vehicle_parts then local ok,parts=pcall(vh.vehicle_parts,g.car);if ok and type(parts)=='table'then for i,k in ipairs(parts)do if i>64 then break end;if type(k)=='number'then asset.parts[#asset.parts+1]=k end end end end
+ local receipt={id=id,model=asset.model,plate=asset.plate,kind='purchase',amount=3500,owner='IBRA'}
+ local oldBalance,oldSpent,oldExpenses,oldBought,oldVisits,oldTotal,oldStock=state.balance,state.spent,s.expenses,s.bought,s.visits,state.visits,s.stock[asset.model]or 0
+ state.balance=state.balance-3500;state.spent=state.spent+3500;s.expenses=s.expenses+3500;s.bought=s.bought+1;s.visits=s.visits+1;state.visits=state.visits+1;s.stock[asset.model]=oldStock+1;s.inventory[id]=asset;s.receipts[#s.receipts+1]=receipt
+ if not save()then
+  state.balance=oldBalance;state.spent=oldSpent;s.expenses=oldExpenses;s.bought=oldBought;s.visits=oldVisits;state.visits=oldTotal;s.stock[asset.model]=oldStock;s.inventory[id]=nil;s.assetSeq=oldSeq;s.receipts[#s.receipts]=nil;r.talking=nil;g.failed=true;return
+ end
+ if #s.receipts>200 then table.remove(s.receipts,1)end
+ local c=g.car;g.car=nil;g.paid=true;inTransit[id]=true;reservedSlots[slot]=true
+ -- The game's ownership flag, if implemented, is a best-effort request; receipt is the durable mod ownership.
+ call('VEHICLE::SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER',c,true)
+ notify('استلم الموظف السيارة '..asset.model..' وسجل الملكية باسم IBRA: '..id..' | دفع $3500')
+ vh.log('IBRA intake receipt: '..id..' '..asset.model..' exact customer vehicle')
+ if not assignVehicle(r,{kind='intake',car=c,asset=asset,slot=slot,loc=loc,target=loc.pos},now)then reservedSlots[slot]=nil;inTransit[id]=nil;removeCar(c);r.talking=nil end
+ startExit(g,s)
+end
+local function negotiateBuyer(g,s,now)
+ local r=g.selectedRecord;if not carRecordLive(r,s)or r.reserved~=g then g.failed=true;return end
+ local employee=deskStaff(g)
+ if not employee or dist(g.who:pos(),employee.who:pos())>6 then if now-g.inspectAt>60000 then startExit(g,s)end;return end
+ if not g.dealAt then
+  g.dealAt=now;g.employee=employee
+  call('TASK::TASK_TURN_PED_TO_FACE_ENTITY',g.who.ped,employee.who.ped,2500,0.0,0.0,0.0)
+  call('TASK::TASK_TURN_PED_TO_FACE_ENTITY',employee.who.ped,g.who.ped,2500,0.0,0.0,0.0)
+  notify('الموظف يتفاوض مع مشتري '..r.name..' | السعر $6500');vh.log('IBRA sale negotiation: '..r.asset.id);return
+ end
+ if now-g.dealAt>=8000 then
+  g.phase='showroom_pay';g.inspectAt=now
+  call('TASK::CLEAR_PED_TASKS',g.who.ped,true,false)
+  call('TASK::TASK_START_SCENARIO_IN_PLACE_HASH',g.who.ped,0xFED8352F,-1,true,0,call('ENTITY::GET_ENTITY_HEADING',g.who.ped)or 0,false)
+ end
+end
+local function deliverBuyer(g,s,now)
+ local r=g.selectedRecord;local employee=g.employee
+ if not carRecordLive(r,s)or r.reserved~=g or not employee or not employee.who:alive()or employee.job then g.failed=true;return end
+ local target=s.handoff or exitPoint(s);local dx,dy=unit(s)
+ if not entitySpacing(target,5.5,r.entity)and not s.handoff then
+  for _,side in ipairs({7,-7,12,-12})do local q=shift(exitPoint(s),dx,dy,side,5);if entitySpacing(q,5.5,r.entity)then target=q;break end end
+ end
+ local waiting=shift(target,dx,dy,3.2,0)
+ if not entitySpacing(target,5.5,r.entity)then if now-g.inspectAt>30000 then startExit(g,s)end;return end
+ g.phase='showroom_wait_delivery';g.inspectAt=now
+ g.who.on_arrive=nil;g.who.on_give_up=nil
+ call('TASK::CLEAR_PED_TASKS',g.who.ped,true,false)
+ g.who:go(waiting,{radius=1.8,height=2,timeout_ms=35000})
+ if not assignVehicle(employee,{kind='delivery',car=r.entity,record=r,asset=r.asset,slot=r.slot,target=target,g=g},now)then g.failed=true;employee.talking=nil end
+end
+local function employeeJobs(s,now)
+ for _,r in pairs(staff)do if r.id=='dealer' and r.job then
+  local j=r.job
+  if not r.who:alive()or call('ENTITY::DOES_ENTITY_EXIST',j.car)~=true or (j.kind=='delivery' and (not j.g or j.g.failed or j.g.done))then failJob(r,s,now)
+  elseif j.phase=='failed' or now-j.at>65000 then failJob(r,s,now)
+  elseif j.phase=='enter' then
+   if not j.issued then call('ENTITY::FREEZE_ENTITY_POSITION',j.car,false);call('TASK::TASK_ENTER_VEHICLE',r.who.ped,j.car,20000,-1,1.0,1);j.issued=true end
+   if call('VEHICLE::GET_PED_IN_VEHICLE_SEAT',j.car,-1)==r.who.ped then
+    local trip=nav.drive(r.who.ped,j.car,j.target,{offroad=true,radius=3.5,speed=5,timeout_ms=50000})
+    if trip then j.trip=trip;j.phase='drive';j.at=now;vh.log('IBRA employee driving '..j.kind..' '..j.asset.id)else failJob(r,s,now)end
+   elseif now-j.at>24000 then failJob(r,s,now)end
+  elseif j.phase=='drive' then
+   local n=j.trip:state()
+   if n=='arrived' then call('TASK::TASK_LEAVE_ANY_VEHICLE',r.who.ped,0,0);j.phase='leave';j.at=now
+   elseif n~='going'then failJob(r,s,now)end
+  elseif j.phase=='leave' then
+   if call('PED::IS_PED_IN_ANY_VEHICLE',r.who.ped,false,false,false)==false then
+    local actual=position(j.car)
+    if not actual or dist(actual,j.target)>6 then failJob(r,s,now)
+    elseif j.kind=='intake' then
+     if not entitySpacing(actual,6.2,j.car)then failJob(r,s,now);return end
+     call('ENTITY::SET_ENTITY_HEADING',j.car,j.loc.heading);call('ENTITY::FREEZE_ENTITY_POSITION',j.car,true)
+     displays[j.slot]={entity=j.car,name=j.asset.model,slot=j.slot,pos=actual,heading=j.loc.heading,asset=j.asset}
+     inTransit[j.asset.id]=nil;reservedSlots[j.slot]=nil;vh.log('IBRA employee parked seller vehicle: '..j.asset.id);returnStaff(r,s,now)
+    else
+     local g=j.g;local rec=j.record;rec.pos=actual
+     g.phase='showroom_handoff_walk';g.inspectAt=now
+     g.who.on_arrive=function()g.phase='showroom_handoff'end
+     g.who.on_give_up=function()g.failed=true end
+     local dx,dy=unit(s);local q=shift(actual,dx,dy,2.6,0)
+     if not g.who:go(q,{radius=1.7,height=2,timeout_ms=25000})then g.failed=true end
+     vh.log('IBRA employee handed selected car to buyer: '..j.asset.id);returnStaff(r,s,now)
+    end
+   elseif now-j.at>18000 then failJob(r,s,now)end
+  end
+ end end
 end
 local function tick()
  if closing or suspended or not safe() then clean();return end
@@ -755,15 +926,18 @@ local function tick()
       if (g.inspections or 0)>=(2+g.serial%2) then chooseDisplay(g,s,now) else inspectNext(g,s,now)end
      end
     end
+   elseif g.phase=='showroom_office' then if now-g.inspectAt>35000 then startExit(g,s)end
+   elseif g.phase=='showroom_negotiate' then negotiateBuyer(g,s,now)
    elseif g.phase=='showroom_pay' then
-    local r=g.selectedRecord
-    if not carRecordLive(r,s) then g.failed=true
-    elseif now-g.inspectAt>=8000 then
-     if call('PED::IS_PED_USING_SCENARIO_HASH',g.who.ped,0xFED8352F)==true then vh.log('IBRA showroom payment animation confirmed') end
-     call('TASK::CLEAR_PED_TASKS',g.who.ped,true,false)
-     call('ENTITY::FREEZE_ENTITY_POSITION',r.entity,false)
-     call('TASK::TASK_ENTER_VEHICLE',g.who.ped,r.entity,20000,-1,1.0,1)
-     g.phase='showroom_enter';g.inspectAt=now
+    if now-g.inspectAt>=8000 then
+     if call('PED::IS_PED_USING_SCENARIO_HASH',g.who.ped,0xFED8352F)==true then vh.log('IBRA showroom payment animation confirmed')end
+     deliverBuyer(g,s,now)
+    end
+   elseif g.phase=='showroom_wait_delivery' then if now-g.inspectAt>120000 then g.failed=true end
+   elseif g.phase=='showroom_handoff_walk' then if now-g.inspectAt>35000 then g.failed=true end
+   elseif g.phase=='showroom_handoff' then
+    local r=g.selectedRecord;if not carRecordLive(r,s)then g.failed=true else
+     call('TASK::CLEAR_PED_TASKS',g.who.ped,true,false);call('TASK::TASK_ENTER_VEHICLE',g.who.ped,r.entity,20000,-1,1.0,1);g.phase='showroom_enter';g.inspectAt=now
     end
    elseif g.phase=='showroom_enter' then finishPurchase(g,s,now)
    elseif not enabled[g.id] then startExit(g,s)
@@ -781,6 +955,7 @@ local function tick()
     if now>=g.socialUntil then g.phase='activity';g.activityAt=0;g.scenario=nil;g.scenarioStarted=nil end
    elseif g.phase=='activity' then
     if v.id=='dealer' and g.role=='buyer' then inspectNext(g,s,now)
+    elseif v.id=='dealer' and g.role=='seller' then recordIntake(g,s,now)
     else
      if g.scenario and call('PED::IS_PED_USING_SCENARIO_HASH',g.who.ped,g.scenario)==true then
       g.engaged=true;if g.verifiedScenario~=g.scenario then g.verifiedScenario=g.scenario;vh.log('IBRA interaction confirmed: '..v.id..' scenario='..tostring(g.scenario))end
@@ -796,7 +971,7 @@ local function tick()
    counts[g.id]=(counts[g.id] or 0)+1
   end
  end
- if enabled.dealer then syncDisplay(state.venues.dealer)else for slot in pairs(displays)do clearDisplay(slot)end end
+ if enabled.dealer then employeeJobs(state.venues.dealer,now);syncDisplay(state.venues.dealer)else for slot in pairs(displays)do clearDisplay(slot)end end
  layoutTick(nearby,enabled,now)
  if #guests<crowdBudget() and #nearby>0 then
   -- Balance concurrent nearby venues rather than selecting a single closest one.
@@ -814,4 +989,4 @@ vh.after(0,function()
  if vh.entities_owned then for _,name in ipairs({tag,furnishingTag})do local ok,list=pcall(vh.entities_owned,name);if ok and type(list)=='table'then for _,e in ipairs(list)do if vh.entity_owner(e)==name then pcall(vh.delete_entity,e)end end end end end
  for _,v in ipairs(venues)do marker(v)end
 end)
-vh.log('IBRA Business 0.2.4 loaded (post-spawn collision and furnishings); use ViceMenu > Lua mods')
+vh.log('IBRA Business 0.2.5 loaded (staff purchase and handover, asset ledger); use ViceMenu > Lua mods')
