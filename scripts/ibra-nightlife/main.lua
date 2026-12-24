@@ -102,6 +102,7 @@ local function mapTick(pos)
  end
 end
 local root=vh.page('IBRA NIGHTLIFE | مشاريع إبرا')
+if vh.on then vh.on('ibra:nightlife:open',function()root:open()end)end
 local pages={}; for _,v in ipairs(venues) do pages[v.id]=vh.page(v.name) end
 local settings=vh.page('Settings / الإعدادات')
 local refresh

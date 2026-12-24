@@ -1,0 +1,17 @@
+name: IBRA Trainer review test
+on:
+  push:
+    branches: ['review/ibra-trainer']
+  workflow_dispatch:
+jobs:
+  mock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y lua5.4
+      - run: lua5.4 tests/fake-trainer.lua && lua5.4 tests/fake-game.lua
+      - run: zip -q -r IBRA-TRAINER-review.zip TRAINER.md scripts/ibra-trainer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IBRA-TRAINER-review
+          path: IBRA-TRAINER-review.zip
