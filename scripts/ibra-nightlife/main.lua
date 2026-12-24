@@ -13,7 +13,7 @@ local venues = {
 }
 local byid={}; for _,v in ipairs(venues) do byid[v.id]=v end
 local raw=vh.store.get('business_v1',{})
-local state={balance=500000,venues={},earned=0,spent=0,visits=0,allDay=false,voices=true,crowdMode=1}
+local state={balance=500000,venues={},earned=0,spent=0,visits=0,allDay=false,voices=true,crowdMode=1,refunds=0}
 local function number(v,default,lo,hi)
  if type(v)~='number' or v~=v then return default end
  return math.max(lo,math.min(hi,math.floor(v)))
@@ -25,7 +25,7 @@ local function vec(v)
 end
 local function dist(a,b) if not a or not b then return math.huge end; return ((a.x-b.x)^2+(a.y-b.y)^2+(a.z-b.z)^2)^0.5 end
 if type(raw)=='table' then
- for _,k in ipairs({'balance','earned','spent','visits'}) do state[k]=number(raw[k],state[k],0,1000000000) end
+ for _,k in ipairs({'balance','earned','spent','visits','refunds'}) do state[k]=number(raw[k],state[k],0,1000000000) end
  state.allDay=raw.allDay==true; state.voices=raw.voices~=false; state.crowdMode=number(raw.crowdMode,1,1,3)
 end
 for _,v in ipairs(venues) do
@@ -36,7 +36,7 @@ for _,v in ipairs(venues) do
  if v.id=='dealer' and r.stock==nil then stock={banshee=2,comet=2,sultan=2,buffalo=2} end
  local slotList={};if type(r.parking)=='table' then for i=1,12 do local x=r.parking[tostring(i)];if type(x)=='table' and vec(x.pos) then slotList[tostring(i)]={pos=vec(x.pos),heading=tonumber(x.heading) or 0} end end end
  state.venues[v.id]={owned=r.owned==true,enabled=r.enabled==true,entry=vec(r.entry),spot=vec(r.spot),water=vec(r.water),room=vec(r.room),ticket=number(r.ticket,v.ticket,0,500),dress=number(r.dress,1,1,6),income=number(r.income,0,0,1000000000),visits=number(r.visits,0,0,1000000000),
-  open=number(r.open,v.open,0,23),close=number(r.close,v.close,0,23),stock=stock,parking=slotList,sold=number(r.sold,0,0,1000000000),bought=number(r.bought,0,0,1000000000),bookings=number(r.bookings,0,0,1000000000),goods=number(r.goods,50,0,100000),expenses=number(r.expenses,0,0,1000000000),roomRate=number(r.roomRate,120,25,500)}
+  open=number(r.open,v.open,0,23),close=number(r.close,v.close,0,23),stock=stock,parking=slotList,sold=number(r.sold,0,0,1000000000),bought=number(r.bought,0,0,1000000000),bookings=number(r.bookings,0,0,1000000000),sales=number(r.sales,0,0,1000000000),refunds=number(r.refunds,0,0,1000000000),goods=number(r.goods,50,0,100000),expenses=number(r.expenses,0,0,1000000000),roomRate=number(r.roomRate,120,25,500)}
 end
 local function save() local ok,err=pcall(vh.store.set,'business_v1',state); if not ok then vh.log('IBRA storage error: '..tostring(err)); return false end; return true end
 local function notify(s) pcall(vh.notify,s) end
@@ -137,6 +137,7 @@ local function capture(v,key)
  if key=='water' then if call('PED::IS_PED_SWIMMING',p)~=true then return notify('حدد نقطة وأنت تسبح / swim first') end
  else if call('ENTITY::IS_ENTITY_IN_WATER',p)~=false then return notify('اختر أرض يابسة / use dry ground') end end
  local s=state.venues[v.id]
+ if s.owned and (key=='entry' or key=='spot') then return notify('بع المشروع أولاً لتغيير موقعه / Sell the business before relocating') end
  if key=='spot' and s.entry and (dist(pos,s.entry)<2 or dist(pos,s.entry)>35) then return notify('النشاط على بعد 2–35 متر من المدخل') end
  if key=='entry' and s.spot and (dist(pos,s.spot)<2 or dist(pos,s.spot)>35) then return notify('المدخل على بعد 2–35 متر من النشاط') end
  if key=='water' and (not s.spot or dist(pos,s.spot)>20) then return notify('نقطة سباحة ضمن 20 متر من الشاطئ') end
@@ -148,6 +149,31 @@ local function buy(v)
  if not ready(s) then return notify('حدد المدخل ومكان النشاط أولاً') end
  if state.balance<v.cost then return notify('رصيد المشروع غير كافي') end
  state.balance=state.balance-v.cost;state.spent=state.spent+v.cost;s.owned=true;s.enabled=false; save();marker(v);refresh();notify('Purchased / تم الشراء من حساب المود')
+end
+local salePending={}
+local function sell(v)
+ local s=state.venues[v.id]
+ if not s.owned then salePending[v.id]=nil;return notify('المشروع غير مملوك / Not owned') end
+ if not safe() then return notify('البيع متاح بالتجوال الحر فقط / Free roam only') end
+ local t=(vh.ticks and vh.ticks()) or vh.game_time()
+ if not salePending[v.id] or t>salePending[v.id] then
+  salePending[v.id]=t+15000;notify('اضغط بيع مرة ثانية خلال 15 ثانية لتأكيد استرجاع $'..v.cost);return
+ end
+ salePending[v.id]=nil
+ local before={};for k,val in pairs(s)do before[k]=val end
+ local previousBalance,previousRefunds=state.balance,state.refunds
+ s.owned=false;s.enabled=false;s.entry=nil;s.spot=nil;s.water=nil;s.room=nil;s.parking={}
+ s.sales=s.sales+1;s.refunds=s.refunds+v.cost
+ state.balance=state.balance+v.cost;state.refunds=state.refunds+v.cost
+ if not save() then
+  for k in pairs(s)do s[k]=nil end;for k,val in pairs(before)do s[k]=val end
+  state.balance=previousBalance;state.refunds=previousRefunds;return notify('تعذر حفظ البيع؛ لم يتم بيع المشروع')
+ end
+ clean(v.id)
+ local m=marks[v.id];if m then pcall(vh.marker_remove,m.id);marks[v.id]=nil end
+ nearBy[v.id]=nil;refresh()
+ notify('تم بيع '..v.ar..' واسترجاع $'..v.cost..' — حدد الموقع الجديد ثم اشترِ المشروع')
+ vh.log('IBRA venue sold: '..v.id..' refund='..v.cost)
 end
 local function setOpen(v,on)
  local s=state.venues[v.id]; if on and (not s.owned or not ready(s)) then notify('Buy and configure first'); refresh();return end
@@ -188,6 +214,17 @@ refresh=function()
    page:choice('Room price / سعر حجز الغرفة',{'$50','$80','$120','$150','$200','$300'},({[50]=1,[80]=2,[120]=3,[150]=4,[200]=5,[300]=6})[s.roomRate] or 3,action(function(i)s.roomRate=({50,80,120,150,200,300})[i] or 120;save();refresh()end))
   end
   page:action('Buy / شراء',action(function() buy(v) end))
+  if s.owned then page:action('Sell business / بيع المشروع ($'..v.cost..')',action(function() sell(v) end)) end
+  page:action('Buy and open / شراء وفتح',action(function() buy(v); if s.owned then setOpen(v,true) end end))
+  page:action('Go to nearby venue / الانتقال للمكان القريب',action(function()
+   if not safe() then return notify('Free roam only / التجوال الحر فقط') end
+   local ped=me();local target=s.spot or s.entry;local d=dist(position(ped),target)
+   if not target then return notify('Set location first / حدد الموقع أولاً') end
+   if d>120 then return notify('Approach the map marker first / اقترب من علامة الخريطة أولاً') end
+   if call('PED::GET_VEHICLE_PED_IS_USING',ped,false) then return notify('Get out of vehicle first / انزل من السيارة أولاً') end
+   call('ENTITY::SET_ENTITY_COORDS',ped,target,false,false,false,false,-1.0)
+   vh.log('IBRA manual visit: '..v.id..' distance='..tostring(dist(position(ped),target)))
+  end))
   page:toggle('Open / فتح المشروع',s.enabled,action(function(on) setOpen(v,on) end))
   if v.id~='dealer' and v.id~='market' and v.id~='hotel' then page:choice('Admission / سعر الدخول',{'Free','$25','$50','$75','$100','$150'},({[0]=1,[25]=2,[50]=3,[75]=4,[100]=5,[150]=6})[s.ticket] or 3,action(function(i) s.ticket=({0,25,50,75,100,150})[i] or v.ticket;save();refresh() end)) end
   page:choice('Dress code / ملابس الزبائن',{'Auto','Casual / عادي','Formal / رسمي','Nightlife / سهر','Swimwear / مايوه','Naturist / بالغين فقط'},s.dress,action(function(i) s.dress=number(i,1,1,6);clean(v.id);save();refresh() end))
@@ -480,4 +517,4 @@ vh.on('mission_ended',function()suspended=false end)
 vh.on('player_died',function()clean()end)
 vh.on_unload(function()closing=true;clean();for _,m in pairs(marks)do pcall(vh.marker_remove,m.id)end;save()end)
 vh.after(0,function()for _,v in ipairs(venues)do marker(v)end end)
-vh.log('IBRA Business expansion loaded (review); use ViceMenu > Lua mods')
+vh.log('IBRA Business 0.2.1 loaded (sale + relocation); use ViceMenu > Lua mods')

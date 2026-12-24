@@ -67,5 +67,15 @@ setup(hotel,600);pos={x=613,y=0,z=0};press(hotel,'Set room entrance / حدد م�
 local balance=saved.balance;scene='mission';events.mission_started();assert(alive()==0);tick(10);assert(saved.balance==balance);scene='free';events.mission_ended();tick(6);assert(alive()>0)
 unload();assert(alive()==0 and next(markers)==nil);for _,c in ipairs(cars)do assert(c.deleted,'only own cars cleaned')end
 run();assert(saved.balance>=0);assert(saved.venues.dealer.sold>0 and saved.venues.hotel.bookings>0 and saved.venues.club.open==8)
+-- Selling is deliberate: lock location until ownership is sold, full single refund, no history loss.
+pos={x=999,y=0,z=0};local oldEntry=saved.venues.club.entry.x;local oldVisits=saved.venues.club.visits
+press(club,'Set entrance here / حدد المدخل');assert(saved.venues.club.entry.x==oldEntry,'owned venue location locked')
+local oldBalance=saved.balance
+press(club,'Sell business / بيع المشروع ($180000)');assert(saved.venues.club.owned and saved.balance==oldBalance,'confirmation required')
+now=now+16000;press(club,'Sell business / بيع المشروع ($180000)');assert(saved.venues.club.owned,'confirmation expired')
+press(club,'Sell business / بيع المشروع ($180000)')
+assert(not saved.venues.club.owned and not saved.venues.club.entry and not saved.venues.club.spot and saved.balance==oldBalance+180000 and saved.venues.club.visits==oldVisits and saved.venues.club.sales==1,'sell, clear location, full refund and preserve visits')
+for _,m in pairs(markers)do assert(m.label~='IBRA_NIGHTLIFE_CLUB','old venue marker removed')end
+setup(club,900);assert(saved.venues.club.owned and saved.venues.club.entry.x==900 and saved.balance==oldBalance,'repurchase at new address')
 for _,l in ipairs(logs)do assert(not l:find('exception') and not l:find('tick stopped') and not l:find('skipped'),l)end
 print('PASS: seven venue types; >5 guests; continuous visits; independent hours; activity tasks; cars arrive and leave; stock sales and trade-ins; market restocking; hotel reservations; mission cleanup and persistence')
