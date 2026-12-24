@@ -24,6 +24,7 @@ vh={page=page,store={get=function(k,d)return copy(saved or d)end,set=function(k,
  if n=='VEHICLE::GET_CLOSEST_VEHICLE'then for _,c in ipairs(cars)do if not c.deleted and c.where then local dx,dy,dz=c.where.x-p.x,c.where.y-p.y,c.where.z-p.z;if dx*dx+dy*dy+dz*dz<a[1]*a[1]then return c end end end;return nil end
  if n=='ENTITY::FREEZE_ENTITY_POSITION'then p.frozen=a[1];return end
  if n=='ENTITY::SET_ENTITY_HEADING'then return end
+ if n=='ENTITY::SET_ENTITY_COORDS'then p.where=copy(a[1]);return end
  if n=='TASK::TASK_ENTER_VEHICLE'then p.car=a[1];a[1].driver=p;entryAnimations=entryAnimations+1;return end
  if n=='VEHICLE::GET_PED_IN_VEHICLE_SEAT'then return p.driver end
  if n=='PED::SET_PED_INTO_VEHICLE'then p.car=a[1];a[1].driver=p;entered=entered+1;return end

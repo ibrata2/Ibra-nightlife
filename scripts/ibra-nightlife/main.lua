@@ -325,12 +325,12 @@ end
 local function departurePoint(s)
  local dx,dy=unit(s);return shift(exitPoint(s),dx,dy,8,55)
 end
-local function entitySpacing(pos,distance)
+local function entitySpacing(pos,distance,exclude)
  for _,name in ipairs({tag,furnishingTag})do
   if vh.entities_owned then
    local ok,list=pcall(vh.entities_owned,name)
    if ok and type(list)=='table'then for _,e in ipairs(list)do
-    if call('ENTITY::DOES_ENTITY_EXIST',e)==true then local q=position(e);if q and dist(q,pos)<distance then return false end end
+    if e~=exclude and call('ENTITY::DOES_ENTITY_EXIST',e)==true then local q=position(e);if q and dist(q,pos)<distance then return false end end
    end end
   end
  end
@@ -339,7 +339,7 @@ end
 local function clearGround(pos,r)
  -- Test just above the surface, not the pavement itself. Refuse if the host cannot answer.
  local probe={x=pos.x,y=pos.y,z=pos.z+1.35}
- return call('MISC::IS_POSITION_OCCUPIED',probe,r,true,true,true,true,true,nil,false)==false
+ return call('MISC::IS_POSITION_OCCUPIED',probe,r,false,true,true,false,false,nil,false)==false
 end
 local function trySpawnCar(model,pos,heading,checkParking)
  if not model or not vh.spawn_vehicle or not vh.entity_owner then return nil end
@@ -348,7 +348,23 @@ local function trySpawnCar(model,pos,heading,checkParking)
  if close and call('ENTITY::DOES_ENTITY_EXIST',close)==true then return nil end
  if checkParking and not clearGround(pos,1.25)then return nil end
  local ok,c=pcall(vh.spawn_vehicle,model,pos,heading)
- if ok and c then if vh.entity_owner(c,tag)==true then return c end;pcall(vh.delete_entity,c)end
+ if ok and c then
+  if vh.entity_owner(c,tag)~=true then pcall(vh.delete_entity,c);return nil end
+  if vh.wait then vh.wait(0)end
+  local landed=position(c)
+  if not landed or dist(landed,pos)>2.0 or not entitySpacing(landed,6.2,c)then
+   -- Some hosts snap freshly spawned cars to the same road node. Put this own car on its assigned space,
+   -- then check the returned coordinates before retaining it.
+   call('ENTITY::SET_ENTITY_COORDS',c,pos,false,false,false,false,-1.0)
+   call('ENTITY::SET_ENTITY_HEADING',c,heading)
+   if vh.wait then vh.wait(0)end
+   landed=position(c)
+  end
+  if not landed or dist(landed,pos)>2.0 or not entitySpacing(landed,6.2,c)then
+   vh.log('IBRA rejected overlapping spawn');removeCar(c);return nil
+  end
+  return c
+ end
 end
 local function displayLocations(s)
  local locations={};local count=0;local base
@@ -444,11 +460,14 @@ local function placeFurniture(v,s,a,now)
  local q=furnishingPosition(s,a);local here=position(me())
  if not here or dist(here,q)<2.2 or dist(q,s.entry)<2.2 or dist(q,exitPoint(s))<2.2 or not entitySpacing(q,1.25)then return false end
  -- An explicitly chosen office is a user-designated installation point; auto objects require free space.
- if not (s.office and (a[1]=='desk' or a[1]=='counter')) and not clearGround(q,.6) then return false end
+ if not (s.office and (a[1]=='desk' or a[1]=='counter')) and not clearGround(q,.5) then vh.log('IBRA layout space occupied: '..v.id..' '..a[1]);return false end
  local ok,o=pcall(vh.spawn_object,model,q)
  if not ok or not o then return false end
  if vh.entity_owner(o,furnishingTag)~=true then pcall(vh.delete_entity,o);return false end
  local dx,dy=unit(s);local heading=math.atan(dx,dy)
+ local landed=position(o)
+ if not landed or dist(landed,q)>1.0 then call('ENTITY::SET_ENTITY_COORDS',o,q,false,false,false,false,-1.0);if vh.wait then vh.wait(0)end;landed=position(o)end
+ if not landed or dist(landed,q)>1.0 or not entitySpacing(landed,1.25,o) then removeFurnishing(o);return false end
  call('ENTITY::SET_ENTITY_HEADING',o,heading)
  call('ENTITY::FREEZE_ENTITY_POSITION',o,true)
  furniture[key]={id=v.id,entity=o,pos=q}
@@ -795,4 +814,4 @@ vh.after(0,function()
  if vh.entities_owned then for _,name in ipairs({tag,furnishingTag})do local ok,list=pcall(vh.entities_owned,name);if ok and type(list)=='table'then for _,e in ipairs(list)do if vh.entity_owner(e)==name then pcall(vh.delete_entity,e)end end end end end
  for _,v in ipairs(venues)do marker(v)end
 end)
-vh.log('IBRA Business 0.2.3 loaded (safe vehicle spacing + furnishing + staff); use ViceMenu > Lua mods')
+vh.log('IBRA Business 0.2.4 loaded (post-spawn collision and furnishings); use ViceMenu > Lua mods')
