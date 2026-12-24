@@ -278,14 +278,17 @@ local function capture()
  for _,k in ipairs(keys)do t.results[k]={}end
  save();refresh()
 end
+local function requestAutoBuild()
+ vh.after(0,function()local ok,err=pcall(autoBuild);if not ok then autoBusy=false;notify('ما تم التركيب؛ جرب مكان مفتوح');if vh.log then vh.log('IBRA PARKOUR construction error: '..tostring(err))end end end)
+end
 refresh=function()
  local t=track()
  root:clear();edit:clear();scores:clear()
  root:info(t.name..' • '..#t.points..' points / نقاط')
  local choices={};for i,x in ipairs(data.tracks)do choices[i]=x.name end
  if not state then
+  root:action('بناء ساحة باركور تلقائياً هنا | Auto build',requestAutoBuild)
   root:choice('Select track / اختر المسار',choices,data.slot,function(i)clearProps();data.slot=i;save();refresh()end)
-  root:action('ابن ساحة باركور هنا | Auto build',function()vh.after(0,function()local ok,err=pcall(autoBuild);if not ok then autoBusy=false;notify('ما تم التركيب؛ جرب مكان مفتوح');if vh.log then vh.log('IBRA PARKOUR construction error: '..tostring(err))end end end)end)
   if t.props and #t.props>0 then root:action('إظهار العقبات | Restore course',function()vh.after(0,function()if restoreCourse()then notify('العقبات جاهزة')else notify('اقترب من الساحة أو اختار موقع ثاني')end end)end)end
   root:choice('Mode / النمط',modes,data.mode,function(i)data.mode=i;save();refresh()end)
   root:toggle('Optional NPC rival (sprint/circuit) / منافس اختياري',data.rival,function(on)data.rival=on;save()end)
@@ -319,6 +322,7 @@ refresh=function()
 end
 refresh()
 vh.on('ibra:parkour:open',function()refresh();root:open()end)
+vh.on('ibra:parkour:auto',function()refresh();root:open();requestAutoBuild()end)
 vh.on('ibra:arena:active',function(_,v)if type(v)=='table'and v.id~='parkour'and state then stop('Another activity started / بدأ نشاط آخر')end end)
 vh.every(150,function()
  if state then local ok,err=pcall(tick);if not ok then if vh.log then vh.log('IBRA PARKOUR: '..tostring(err))end;stop('Run cancelled / ألغيت الجولة')end end

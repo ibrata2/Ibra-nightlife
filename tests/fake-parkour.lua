@@ -97,8 +97,8 @@ print('IBRA PARKOUR mock: checkpoints, 3D altitude, circuit, rival failures/arri
 
 -- Real course auto-build is transactional; old route and times are retained.
 dofile('scripts/ibra-parkour/main.lua')
-pos(100);block=true;press(R,'ابن ساحة باركور هنا | Auto build');pending[#pending]();assert(#saved.parkour_v1.tracks[2].points==0)
-block=false;press(R,'ابن ساحة باركور هنا | Auto build');pending[#pending]();local a=saved.parkour_v1.tracks[2];assert(#a.points==4 and #a.props==3 and liveLog);assert(#slot().results.sprint==2,'old route retained')
+pos(100);block=true;press(R,'بناء ساحة باركور تلقائياً هنا | Auto build');pending[#pending]();assert(#saved.parkour_v1.tracks[2].points==0)
+block=false;events['ibra:parkour:auto']();assert(pages[R].opened);pending[#pending]();local a=saved.parkour_v1.tracks[2];assert(#a.points==4 and #a.props==3 and liveLog);assert(#slot().results.sprint==2,'old route retained')
 local n=0;for _,o in ipairs(props)do if not o.deleted then n=n+1 end end;assert(n==3,'three physically spawned obstacle entities')
 unload();for _,o in ipairs(props)do assert(o.deleted,'own props cleaned')end
 print('PASS: one-button parkour construction, three grounded props, existing track preserved.')
