@@ -2,10 +2,10 @@
 -- Uses public ViceHook 0.31.0 Lua API. Never replaces game files or writes game saves.
 local npc = require('npc')
 local venues = {
- {id='club',name='Nightclub / الملهى',cost=180000,ticket=75,open=19,close=5},
- {id='bar',name='Bar / البار',cost=65000,ticket=28,open=12,close=3},
- {id='disco',name='Disco / الديسكو',cost=140000,ticket=55,open=20,close=5},
- {id='beach',name='Private beach / الشاطئ',cost=90000,ticket=35,open=8,close=20},
+ {id='club',name='Nightclub / الملهى',mapName='IBRA Nightclub',ar='الملهى الليلي',colour='purple',cost=180000,ticket=75,open=19,close=5},
+ {id='bar',name='Bar / البار',mapName='IBRA Bar',ar='البار',colour='orange',cost=65000,ticket=28,open=12,close=3},
+ {id='disco',name='Disco / الديسكو',mapName='IBRA Disco',ar='الديسكو',colour='pink',cost=140000,ticket=55,open=20,close=5},
+ {id='beach',name='Private beach / الشاطئ',mapName='IBRA Beach',ar='الشاطئ الخاص',colour='light_blue',cost=90000,ticket=35,open=8,close=20},
 }
 local byid={}; for _,v in ipairs(venues) do byid[v.id]=v end
 local raw=vh.store.get('business_v1',{})
@@ -45,7 +45,7 @@ local function activeHours(v)
  if v.open<v.close then return h>=v.open and h<v.close end
  return h>=v.open or h<v.close
 end
-local guests,marks={},{}; local busy=false; local suspended=false; local closing=false; local audioId; local lastSound=-100000
+local guests,marks,nearBy={}, {}, {}; local busy=false; local suspended=false; local closing=false; local audioId; local lastSound=-100000
 local function sound(file,at)
  if not state.voices or not vh.audio or not at or vh.game_time()-lastSound<6000 then return end
  if audioId and vh.audio.playing(audioId) then return end
@@ -56,9 +56,50 @@ local function clean()
  for _,g in ipairs(guests) do pcall(function() g.who:remove() end) end; guests={}
  if audioId then pcall(vh.audio.stop,audioId); audioId=nil end
 end
-local function marker(v)
- if marks[v.id] then pcall(vh.marker_remove,marks[v.id]); marks[v.id]=nil end
- local s=state.venues[v.id]; if s.owned and s.spot then local ok,id=pcall(vh.marker_add,s.spot,'safehouse'); if ok then marks[v.id]=id end end
+-- Map/minimap markers are game-owned IDs. Never report success until add returns an ID.
+-- Distinct marker colours and Latin map labels remain readable even with the stock game's non-Arabic font.
+local function marker(v,force)
+ local s=state.venues[v.id]; local point=s.spot or s.entry; local existing=marks[v.id]
+ if not point then return false end
+ if not safe() then return false end
+ if existing then
+  if not force and dist(point,existing.point)<0.01 then return true end
+  pcall(vh.marker_remove,existing.id); marks[v.id]=nil
+ end
+ local ok,id=pcall(vh.marker_add,point,'objective')
+ if not ok or type(id)~='number' or id==0 then return false end
+ marks[v.id]={id=id,point=point}
+ local label='IBRA_NIGHTLIFE_'..v.id:upper()
+ if vh.text_label and vh.marker_name then
+  local labelOk,created=pcall(vh.text_label,label,v.mapName)
+  if labelOk and created then pcall(vh.marker_name,id,label) end
+ end
+ if vh.marker_colour then pcall(vh.marker_colour,id,v.colour) end
+ if vh.marker_scale then pcall(vh.marker_scale,id,1.1) end
+ local details=''
+ if vh.marker_info then local infoOk,info=pcall(vh.marker_info,id); if infoOk and type(info)=='table' then details=' category='..tostring(info.category)..' style='..tostring(info.style) end end
+ vh.log('IBRA map marker created: '..v.mapName..' ('..id..')'..details)
+ return true
+end
+local function showMarker(v)
+ local s=state.venues[v.id];local point=s.spot or s.entry
+ if not point then return notify('حدد موقع '..v.ar..' أولاً') end
+ if not marker(v,true) then return notify('تعذر إنشاء علامة '..v.ar..' حالياً، ستتكرر المحاولة عند التجوال الحر') end
+ local at=position(me());local d=at and math.floor(dist(at,point))
+ notify(v.ar..' — علامة '..v.mapName..' بالخريطة'..(d and (' | المسافة '..d..' متر') or ''))
+end
+local function mapTick(pos)
+ for _,v in ipairs(venues) do
+  local s=state.venues[v.id];local point=s.spot or s.entry
+  if point then
+   marker(v,false) -- retry when the world was not ready at capture or reload
+   local d=dist(pos,point)
+   if d<=35 and not nearBy[v.id] then
+    nearBy[v.id]=true
+    notify('وصلت إلى '..v.ar..(s.owned and (s.enabled and ' — مشروعك مفتوح' or ' — مشروعك مغلق') or ' — موقعك المحفوظ'))
+   elseif d>65 then nearBy[v.id]=nil end
+  end
+ end
 end
 local root=vh.page('IBRA NIGHTLIFE | مشاريع إبرا')
 local pages={}; for _,v in ipairs(venues) do pages[v.id]=vh.page(v.name) end
@@ -74,7 +115,7 @@ local function capture(v,key)
  if key=='spot' and s.entry and (dist(pos,s.entry)<2 or dist(pos,s.entry)>35) then return notify('النشاط على بعد 2–35 متر من المدخل') end
  if key=='entry' and s.spot and (dist(pos,s.spot)<2 or dist(pos,s.spot)>35) then return notify('المدخل على بعد 2–35 متر من النشاط') end
  if key=='water' and (not s.spot or dist(pos,s.spot)>20) then return notify('نقطة سباحة ضمن 20 متر من الشاطئ') end
- clean(); s[key]=pos; save(); marker(v); refresh(); notify('Location saved / تم حفظ الموقع')
+ clean(); s[key]=pos; nearBy[v.id]=nil; save(); local visible=marker(v,true); refresh(); notify('تم حفظ موقع '..v.ar..(visible and (' — '..v.mapName..' على الخريطة') or ' — العلامة بانتظار تحميل الخريطة'))
 end
 local function ready(s) return s.entry and s.spot and dist(s.entry,s.spot)>=2 and dist(s.entry,s.spot)<=35 end
 local function buy(v)
@@ -105,7 +146,8 @@ refresh=function()
   page:toggle('Open / فتح المشروع',s.enabled,action(function(on) setOpen(v,on) end))
   page:choice('Admission / سعر الدخول',{'Free','$25','$50','$75','$100','$150'},({[0]=1,[25]=2,[50]=3,[75]=4,[100]=5,[150]=6})[s.ticket] or 3,action(function(i) s.ticket=({0,25,50,75,100,150})[i] or v.ticket;save();refresh() end))
   page:choice('Dress code / ملابس الزبائن',{'Auto','Casual / عادي','Formal / رسمي','Nightlife / سهر','Swimwear / مايوه','Naturist / بالغين فقط'},s.dress,action(function(i) s.dress=number(i,1,1,6);clean();save();refresh() end))
-  page:action('Show on map / على الخريطة',action(function() marker(v);notify(s.spot and 'Check the map' or 'Set location first') end))
+  local point=s.spot or s.entry; if point then page:info(string.format('الموقع / Location: %.0f, %.0f, %.0f',point.x,point.y,point.z)) end
+  page:action('Show on map / على الخريطة',action(function() showMarker(v) end))
  end
  settings:clear();settings:toggle('Open all hours / يعمل 24 ساعة',state.allDay,action(function(on) state.allDay=on;save();refresh() end))
  settings:toggle('Iraqi voices / الأصوات العراقية',state.voices,action(function(on) state.voices=on;if not on and audioId then pcall(vh.audio.stop,audioId);audioId=nil end;save();refresh() end))
@@ -152,6 +194,7 @@ end
 local function tick()
  if closing or suspended or not safe() then clean();return end
  local pos=position(me());if not pos then clean();return end
+ mapTick(pos)
  local pick,pickState,best=nil,nil,65
  for _,v in ipairs(venues) do local s=state.venues[v.id];if s.owned and s.enabled and ready(s) and activeHours(v) then local d=dist(pos,s.spot);if d<best then pick,pickState,best=v,s,d end end end
  local now=vh.game_time();for i=#guests,1,-1 do
@@ -163,7 +206,7 @@ local function tick()
    if g.dance and vh.anim then local ok,why=vh.anim.play(g.who.ped,danceDict,'base',{loop=true});if ok or why~='loading' then g.dance=false end end
    if g.arrived and not g.paid and now-g.arrived>=10000 then
     g.paid=true;state.balance=state.balance+s.ticket;state.earned=state.earned+s.ticket;s.income=s.income+s.ticket;s.visits=s.visits+1;state.visits=state.visits+1;save()
-    notify('IBRA +$'..s.ticket..' from guest')
+    notify('إبرا: +$'..s.ticket..' من زبون '..v.ar)
    end
    if g.arrived and now-g.arrived>45000 then sound('bye'..(g.female and 2 or 1),g.who:pos());g.who:remove();table.remove(guests,i) end
   end
@@ -174,6 +217,6 @@ vh.every(7000,function() local ok,err=pcall(tick);if not ok then vh.log('IBRA ti
 vh.on('mission_started',function() suspended=true;clean() end)
 vh.on('mission_ended',function() suspended=false end)
 vh.on('player_died',function() clean() end)
-vh.on_unload(function() closing=true;clean();for _,id in pairs(marks) do pcall(vh.marker_remove,id) end;save() end)
+vh.on_unload(function() closing=true;clean();for _,m in pairs(marks) do pcall(vh.marker_remove,m.id) end;save() end)
 vh.after(0,function() for _,v in ipairs(venues) do marker(v) end end)
 vh.log('IBRA Nightlife loaded; use ViceMenu > Lua mods')

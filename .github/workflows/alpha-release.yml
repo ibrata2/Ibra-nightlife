@@ -17,16 +17,18 @@ jobs:
           sudo apt-get install -y lua5.4 ffmpeg
           lua5.4 tests/fake-game.lua
           for f in scripts/ibra-nightlife/voice/*.mp3; do ffmpeg -v error -i "$f" -f null -; done
-          unzip -t dist/IBRA-NIGHTLIFE-0.1.0-alpha.zip
+          mkdir -p dist
+          zip -q -r dist/IBRA-NIGHTLIFE-0.1.1-alpha.zip README.md CHANGELOG.md Install.ps1 assets/icon.svg scripts/ibra-nightlife -x '*/store.json' '*.log'
+          unzip -t dist/IBRA-NIGHTLIFE-0.1.1-alpha.zip
       - name: Publish explicitly experimental package
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=v0.1.0-alpha
-          asset=dist/IBRA-NIGHTLIFE-0.1.0-alpha.zip
+          tag=v0.1.1-alpha
+          asset=dist/IBRA-NIGHTLIFE-0.1.1-alpha.zip
           if gh release view "$tag" >/dev/null 2>&1; then
             echo 'Release already exists; this version is immutable by project convention.'
           else
-            gh release create "$tag" "$asset" --target "$GITHUB_SHA" --title 'IBRA NIGHTLIFE 0.1.0-alpha' --prerelease --notes 'Experimental ViceHook Lua package. Offline fake-game tests passed. Live game and cross-runner compatibility not verified. Use only in single-player on a backup save.'
+            gh release create "$tag" "$asset" --target "$GITHUB_SHA" --title 'IBRA NIGHTLIFE 0.1.1-alpha' --prerelease --notes 'Experimental ViceHook Lua package. Offline fake-game tests passed, including labelled map markers, retries and arrival notifications. Real game map rendering and cross-runner compatibility still require verification. Use only in single-player on a backup save.'
           fi
