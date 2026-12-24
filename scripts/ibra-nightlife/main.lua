@@ -167,6 +167,8 @@ local root=vh.page('IBRA NIGHTLIFE | مشاريع إبرا')
 if vh.on then vh.on('ibra:nightlife:open',function()root:open()end)end
 local pages={}; for _,v in ipairs(venues) do pages[v.id]=vh.page(v.name) end
 local settings=vh.page('Settings / الإعدادات')
+local arenaPage=vh.page('IBRA SPORTS / ساحات إبرا')
+local activeArena=nil
 local parkingSlot=1;local seatingSlot=1
 local clockChoices={};for h=0,23 do clockChoices[#clockChoices+1]=string.format('%02d:00',h) end
 local parkChoices={};for i=1,12 do parkChoices[i]=tostring(i)end
@@ -227,7 +229,14 @@ refresh=function()
  root:clear(); root:info('Business account / رصيد المشروع: $'..state.balance);root:info('Revenue $'..state.earned..' | Guests '..state.visits)
  root:info('Independent account / الحساب منفصل عن فلوس القصة')
  for _,v in ipairs(venues) do root:link(v.name..(state.venues[v.id].owned and ' [Owned]' or ''),pages[v.id]) end
+ root:link('IBRA SPORTS / ساحات إبرا',arenaPage)
  root:link('Settings / الإعدادات',settings)
+ arenaPage:clear()
+ arenaPage:info('ألعاب مستقلة | Independent arenas')
+ arenaPage:action('IBRA Racing / حلبة السباق',action(function()vh.emit('ibra:racing:open',{})end))
+ arenaPage:action('IBRA Parkour / ساحة الباركور',action(function()vh.emit('ibra:parkour:open',{})end))
+ arenaPage:action('IBRA Car Football / كرة السيارات',action(function()vh.emit('ibra:carball:open',{})end))
+ arenaPage:action('Stop arenas and resume businesses / إيقاف الساحات واستئناف الأعمال',action(function()activeArena=nil;vh.emit('ibra:arena:active',{id='none'});notify('استؤنف عمل المشاريع')end))
  root:action('Refresh / تحديث',action(refresh))
  root:action('Close all venues / إغلاق الكل',action(function() for _,s in pairs(state.venues) do s.enabled=false end; clean();save();refresh() end))
  for _,v in ipairs(venues) do
@@ -1256,6 +1265,7 @@ local function employeeJobs(s,now)
  end end
 end
 local function tick()
+ if activeArena then return end
  if closing or suspended or not safe() then clean();return end
  local pos=position(me());if not pos then clean();return end
  mapTick(pos)
@@ -1354,7 +1364,19 @@ local function tick()
  end
 end
 vh.every(4000,function()local ok,err=pcall(tick);if not ok then vh.log('IBRA tick stopped: '..tostring(err));clean();suspended=true end end)
-vh.on('mission_started',function()suspended=true;clean()end)
+vh.on('ibra:arena:active',function(_,event)
+ if type(event)~='table' then return end
+ local id=event.id
+ if id=='none'then activeArena=nil;return end
+ if id~='racing'and id~='parkour'and id~='carball'then return end
+ if activeArena==id then return end
+ activeArena=id
+ -- Keep the venue geometry and ownership intact; pause business admissions while a sports match runs.
+ for i=#guests,1,-1 do retire(guests[i]);table.remove(guests,i)end
+ vh.log('IBRA businesses paused admissions for '..id)
+end)
+vh.on('ibra:arena:ended',function(_,event)if type(event)=='table'and event.id==activeArena then activeArena=nil;vh.log('IBRA businesses resumed admissions')end end)
+vh.on('mission_started',function()activeArena=nil;suspended=true;clean()end)
 vh.on('mission_ended',function()suspended=false end)
 vh.on('player_died',function()clean()end)
 vh.on_unload(function()closing=true;clean();for _,m in pairs(marks)do pcall(vh.marker_remove,m.id)end;save()end)
@@ -1363,4 +1385,4 @@ vh.after(0,function()
  if vh.entities_owned then for _,name in ipairs({tag,furnishingTag,structureTag,rentalTag})do local ok,list=pcall(vh.entities_owned,name);if ok and type(list)=='table'then for _,e in ipairs(list)do if vh.entity_owner(e)==name then pcall(vh.delete_entity,e)end end end end end
  for _,v in ipairs(venues)do marker(v)end
 end)
-vh.log('IBRA Business 0.3.1 loaded (raised platform and verified access); use ViceMenu > Lua mods')
+vh.log('IBRA Business 0.4.0 loaded (sports hub + raised sites); use ViceMenu > Lua mods')

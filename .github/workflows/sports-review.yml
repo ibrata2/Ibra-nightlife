@@ -1,0 +1,23 @@
+name: IBRA sports integration review
+on:
+  push:
+    branches: ['review/ibra-sports']
+  workflow_dispatch:
+jobs:
+  mock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y lua5.4
+      - name: Nightlife and trainer regression tests
+        run: lua5.4 tests/fake-game.lua && lua5.4 tests/fake-trainer.lua
+      - name: Run installed sports mock tests
+        run: |
+          for f in tests/*racing*.lua tests/*parkour*.lua tests/*carball*.lua; do
+            test ! -f "$f" || lua5.4 "$f"
+          done
+      - run: zip -q -r IBRA-Sports-review.zip README.md Install.ps1 scripts/ibra-nightlife scripts/ibra-racing scripts/ibra-parkour scripts/ibra-carball -x '*/store.json' '*.log'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IBRA-Sports-review
+          path: IBRA-Sports-review.zip
