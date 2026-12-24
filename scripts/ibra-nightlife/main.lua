@@ -47,7 +47,7 @@ for _,v in ipairs(venues) do
  end
  local seats={};if type(r.seats)=='table' then for i=1,8 do local z=r.seats[tostring(i)];if type(z)=='table' and vec(z.pos) then seats[tostring(i)]={pos=vec(z.pos),heading=tonumber(z.heading)or 0} end end end
  local slotList={};if type(r.parking)=='table' then for i=1,12 do local x=r.parking[tostring(i)];if type(x)=='table' and vec(x.pos) then slotList[tostring(i)]={pos=vec(x.pos),heading=tonumber(x.heading) or 0} end end end
- state.venues[v.id]={owned=r.owned==true,enabled=r.enabled==true,entry=vec(r.entry),spot=vec(r.spot),water=vec(r.water),room=vec(r.room),exit=vec(r.exit),office=vec(r.office),lotEnd=vec(r.lotEnd),furnish=r.furnish~=false,staffEnabled=r.staffEnabled~=false,layoutSize=number(r.layoutSize,2,1,3),siteMode=r.siteMode==true or (r.siteMode==nil and not r.owned and r.entry==nil),raised=r.raised==true,pendingBuild=r.pendingBuild==true and r.raised==true,raiseClearance=number(r.raiseClearance,1,1,5),raisedPlan=type(r.raisedPlan)=='table'and r.raisedPlan or nil,highest=vec(r.highest),siteBaseZ=type(r.siteBaseZ)=='number'and r.siteBaseZ or nil,siteReady=r.siteReady==true and r.raised~=true,siteGround=type(r.siteGround)=='number'and r.siteGround or nil,siteCorner=vec(r.siteCorner),testDrive=vec(r.testDrive),rental=vec(r.rental),intake=vec(r.intake),handoff=vec(r.handoff),inventory=inventory,assetSeq=assetSeq,receipts=type(r.receipts)=='table' and r.receipts or {},ticket=number(r.ticket,v.ticket,0,500),dress=number(r.dress,1,1,6),income=number(r.income,0,0,1000000000),visits=number(r.visits,0,0,1000000000),
+ state.venues[v.id]={owned=r.owned==true,enabled=r.enabled==true,entry=vec(r.entry),spot=vec(r.spot),water=vec(r.water),room=vec(r.room),exit=vec(r.exit),office=vec(r.office),lotEnd=vec(r.lotEnd),furnish=r.furnish~=false,staffEnabled=r.staffEnabled~=false,layoutSize=number(r.layoutSize,2,1,3),simpleGround=r.simpleGround==true,siteMode=r.siteMode==true or (r.siteMode==nil and not r.owned and r.entry==nil),raised=r.raised==true,pendingBuild=r.pendingBuild==true and r.raised==true,raiseClearance=number(r.raiseClearance,1,1,5),raisedPlan=type(r.raisedPlan)=='table'and r.raisedPlan or nil,highest=vec(r.highest),siteBaseZ=type(r.siteBaseZ)=='number'and r.siteBaseZ or nil,siteReady=r.siteReady==true and r.raised~=true,siteGround=type(r.siteGround)=='number'and r.siteGround or nil,siteCorner=vec(r.siteCorner),testDrive=vec(r.testDrive),rental=vec(r.rental),intake=vec(r.intake),handoff=vec(r.handoff),inventory=inventory,assetSeq=assetSeq,receipts=type(r.receipts)=='table' and r.receipts or {},ticket=number(r.ticket,v.ticket,0,500),dress=number(r.dress,1,1,6),income=number(r.income,0,0,1000000000),visits=number(r.visits,0,0,1000000000),
   open=number(r.open,v.open,0,23),close=number(r.close,v.close,0,23),stock=stock,parking=slotList,seats=seats,sold=number(r.sold,0,0,1000000000),bought=number(r.bought,0,0,1000000000),bookings=number(r.bookings,0,0,1000000000),sales=number(r.sales,0,0,1000000000),refunds=number(r.refunds,0,0,1000000000),goods=number(r.goods,50,0,100000),expenses=number(r.expenses,0,0,1000000000),roomRate=number(r.roomRate,120,25,500)}
 end
 local function save() local ok,err=pcall(vh.store.set,'business_v1',state); if not ok then vh.log('IBRA storage error: '..tostring(err)); return false end; return true end
@@ -732,6 +732,82 @@ validateRaised=function(v,s,quiet)
  if not quiet then save()end;vh.log('IBRA elevated plan: '..v.id..' deck height='..string.format('%.2f',plan.top)..' tiles='..(plan.nx*plan.ny))
  return true
 end
+-- Darner can return zero model dimensions even after a prop is streamed.
+-- Use the game's actual placement result, not guessed dimensions, for individual dry-ground pieces.
+local function footprint(name)
+ if name:find('cabin',1,true)or name:find('canopy',1,true)or name:find('gazebo',1,true)then return 4 end
+ if name:find('floor',1,true)then return 3 end
+ if name:find('kiosk',1,true)then return 2.7 end
+ if name:find('parasol',1,true)then return 2 end
+ return 1.3
+end
+local function groundedProp(name,q,heading,radius)
+ local key,kind=vh.find_model(name);if not key or kind~='object'then return nil end
+ local z=groundSample(q,true);if not z then return nil end
+ q={x=q.x,y=q.y,z=z+.15}
+ local here=position(me());if not here or dist(here,q)<math.max(3,radius+1.5)then return nil end
+ if not clearGround(q,math.min(2,radius))or not entitySpacing(q,math.min(4,radius+1))then return nil end
+ for _,a in pairs(structures)do if dist(a.pos,q)<a.radius+radius+.3 then return nil end end
+ local ok,o=pcall(vh.spawn_object,key,q);if not ok or not o then return nil end
+ if vh.entity_owner(o,structureTag)~=true then pcall(vh.delete_entity,o);return nil end
+ call('ENTITY::SET_ENTITY_HEADING',o,heading)
+ local landed=call('OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY',o,true,false)
+ call('ENTITY::FREEZE_ENTITY_POSITION',o,true)
+ local a=position(o)
+ if landed~=true or not a or dist(a,q)>2.0 or call('ENTITY::IS_ENTITY_IN_WATER',o)~=false then pcall(vh.delete_entity,o);return nil end
+ return o,a
+end
+local function quickGround(v,s,center)
+ local first=siteCatalog[v.id]and siteCatalog[v.id][1];if not first then return false,'نوع البناء مو متوفر' end
+ local z=groundSample(center,true);if not z then return false,'ما قدرنا نقيس أرض صلبة بهالمكان' end
+ center=vec(center);center.z=z
+ local size=v.id=='dealer'and 2 or 1
+ local span=v.id=='dealer'and 22 or 12
+ local here=position(me());local heading=call('ENTITY::GET_ENTITY_HEADING',me())or 0
+ local directions={{math.sin(heading),math.cos(heading)},{0,1},{1,0},{0,-1},{-1,0}}
+ local t,anchor,anchorPos,anchorName,radius
+ for _,d in ipairs(directions)do
+  local dx,dy=d[1],d[2]
+  local entry=shift(center,dx,dy,0,-span);local ez=groundSample(entry,true)
+  if ez then
+   entry.z=ez
+   if clearGround(entry,v.id=='dealer'and 2 or .9)then
+    local c={};for k,value in pairs(s)do c[k]=value end
+    c.spot=vec(center);c.entry=entry;c.layoutSize=size;c.siteCorner=nil;c.highest=nil;c.siteBaseZ=nil;c.siteGround=z;c.raisedPlan=nil;c.siteReady=true;c.siteMode=true;c.simpleGround=true;c.raised=false;c.pendingBuild=false
+    c.lotEnd=nil;c.exit=shift(center,dx,dy,0,span-2);c.office=shift(center,dx,dy,-5,-2)
+    for _,p in ipairs({c.exit,c.office})do p.z=groundSample(p,true)or z end
+    if v.id=='dealer'then c.intake=shift(center,dx,dy,-8,-9);c.handoff=shift(center,dx,dy,8,9);c.testDrive=shift(center,dx,dy,0,12);for _,p in ipairs({c.intake,c.handoff,c.testDrive})do p.z=groundSample(p,true)or z end end
+    if v.id=='hotel'and not c.room then c.room=shift(center,dx,dy,4,3);c.room.z=groundSample(c.room,true)or z end
+    for _,name in ipairs({first[2],'prop_am_gazebo_02a'})do
+     radius=footprint(name)
+     -- Try the configured anchor and nearby clear positions without moving the player.
+     local sh=siteShape(v,c)
+     for _,offset in ipairs({{sh.w*first[3],sh.d*first[4]},{-7,3},{7,3},{0,9}})do
+      local p=shift(center,dx,dy,offset[1],offset[2])
+      if dist(p,c.entry)>radius+2 and dist(p,c.exit)>radius+2 then
+       anchor,anchorPos=groundedProp(name,p,math.atan(dx,dy),radius)
+       if anchor then t=c;anchorName=name;break end
+      end
+     end
+     if anchor then break end
+    end
+   end
+  end
+  if anchor then break end
+ end
+ if not anchor then return false,'ما لكينا مكان خالي للقطعة الأولى؛ ابتعد عن السيارات والجدران وجرب' end
+ local balance,spent=state.balance,state.spent
+ if not t.owned then state.balance=balance-v.cost;state.spent=spent+v.cost;t.owned=true end
+ t.enabled=true
+ clean(v.id);state.venues[v.id]=t
+ if not save()then state.venues[v.id]=s;state.balance=balance;state.spent=spent;pcall(vh.delete_entity,anchor);return false,'ما تم حفظ المشروع' end
+ structures[v.id..':'..first[1]]={id=v.id,entity=anchor,pos=anchorPos,radius=radius,floor=false}
+ nearBy[v.id]=nil;marker(v,true);refresh()
+ vh.log('IBRA LIVE BUILD anchor landed: '..v.id..' '..anchorName)
+ notify('ظهرت أول قطعة من '..v.ar..' فعلياً؛ باقي التجهيز ينضاف تدريجياً')
+ return true
+end
+
 -- Automatic candidate selection; no purchase before selecting a valid plan.
 quickBuild=function(v)
  local s=state.venues[v.id]
@@ -744,6 +820,8 @@ quickBuild=function(v)
  local center=s.owned and vec(s.spot)or vec(here)
  if not center then return notify('ماكو موقع محفوظ')end
  if s.owned and dist(here,center)>45 then return notify('اقترب من مشروعك الحالي؛ تغييره يحتاج البيع')end
+ local first=siteCatalog[v.id]and siteCatalog[v.id][1]
+ if first and not dimensions(first[2])then local ok,why=quickGround(v,s,center);if not ok then notify('ما انخصم مبلغ. '..why)end;return end
  local function draft(size,dx,dy,raised)
   local t={};for k,z in pairs(s)do t[k]=z end
   t.spot=vec(center);t.siteCorner=nil;t.highest=nil;t.siteBaseZ=nil;t.siteGround=nil;t.raisedPlan=nil;t.siteReady=false;t.siteMode=true;t.raised=raised;t.pendingBuild=false;t.layoutSize=size
@@ -921,7 +999,13 @@ local function placeStructure(v,s,a,now)
  if siteRetry[k]and now-siteRetry[k]<35000 then return false end;siteRetry[k]=now
  if not vh.find_model or not vh.spawn_object or not vh.entity_owner then return false end
  local key,kind=vh.find_model(a[2]);if not key or kind~='object'then return false end
- local dim=dimensions(a[2]);if not dim then vh.log('IBRA site dimensions unavailable: '..a[2]);return false end
+ local dim=dimensions(a[2]);if not dim then
+  if s.raised then return false end
+  local sh=siteShape(v,s);local radius=footprint(a[2]);local q=shift(s.spot,sh.dx,sh.dy,sh.w*a[3],sh.d*a[4]);if dist(q,s.entry)<radius+2 or dist(q,exitPoint(s))<radius+2 then return false end
+  local o,p=groundedProp(a[2],q,sh.heading,radius)
+  if not o then return false end
+  structures[k]={id=v.id,entity=o,pos=p,radius=radius,floor=a[5]==true};vh.log('IBRA site built piece: '..v.id..' '..a[1]..' '..a[2]..' (grounded)');return true
+ end
  if a[5] and dim.h>.4 then return false end
  local shape=siteShape(v,s);local side,forward=shape.w*a[3],shape.d*a[4]
  local radius=math.max(dim.w,dim.d)*.5
@@ -1459,4 +1543,4 @@ vh.after(0,function()
  if vh.entities_owned then for _,name in ipairs({tag,furnishingTag,structureTag,rentalTag})do local ok,list=pcall(vh.entities_owned,name);if ok and type(list)=='table'then for _,e in ipairs(list)do if vh.entity_owner(e)==name then pcall(vh.delete_entity,e)end end end end end
  for _,v in ipairs(venues)do marker(v)end
 end)
-vh.log('IBRA Business 0.4.1 loaded (easy auto-build + sports); use ViceMenu > Lua mods')
+vh.log('IBRA Business 0.4.2 loaded (live grounded construction); use ViceMenu > Lua mods')

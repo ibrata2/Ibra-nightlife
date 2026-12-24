@@ -1,5 +1,5 @@
 -- Integration tests for independently simulated gameplay. No live game claims.
-local now=0; local hour=21;local pos={x=0,y=0,z=0};local saved={balance=1000000,venues={},earned=0,spent=0,visits=0,cap=3,voices=true};local scene='free';local swimming=false;local spawned={};local notices={};local timer;local events={};local unload;local pages={};local markers={};local markerCount=0;local rejectMarker=1;local logs={};local drinks,dances,browse,inspect,swims,drives,entered=0,0,0,0,0,0,0;local cars={};local objects={};local blockedSite=false;local raisedTest=false;local ray=nil;local emitted={};local staffSpawned=0;local frames;local entryAnimations=0;local conversations=0;local checkedCars={}
+local now=0; local hour=21;local pos={x=0,y=0,z=0};local saved={balance=1000000,venues={},earned=0,spent=0,visits=0,cap=3,voices=true};local scene='free';local swimming=false;local spawned={};local notices={};local timer;local events={};local unload;local pages={};local markers={};local markerCount=0;local rejectMarker=1;local logs={};local drinks,dances,browse,inspect,swims,drives,entered=0,0,0,0,0,0,0;local cars={};local objects={};local blockedSite=false;local raisedTest=false;local zeroDimensions=false;local ray=nil;local emitted={};local staffSpawned=0;local frames;local entryAnimations=0;local conversations=0;local checkedCars={}
 local function copy(x)if type(x)~='table'then return x end;local r={};for k,v in pairs(x)do r[k]=copy(v)end;return r end
 local function page(name)local p={items={}};function p:clear()self.items={}end;function p:info()end;function p:action(s,f)self.items[s]=f end;function p:toggle(s,b,f)self.items[s]=f end;function p:choice(s,o,i,f)self.items[s]=f end;function p:link()end;pages[name]=p;return p end
 vh={page=page,store={get=function(k,d)return copy(saved or d)end,set=function(k,v)saved=copy(v)end},
@@ -22,7 +22,9 @@ vh={page=page,store={get=function(k,d)return copy(saved or d)end,set=function(k,
  if n=='TASK::TASK_WANDER_AND_CONVERSE_WITH_PED'then conversations=conversations+1;return end
  if n=='MISC::IS_POSITION_OCCUPIED'then return blockedSite end
  if n=='MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD'then a[1].f=raisedTest and (p.x>90 and .35 or 0)or p.z-12;a[2].v={x=0,y=0,z=raisedTest and .8 or 1};return true end
+ if n=='OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY'then return true end
  if n=='MISC::GET_MODEL_DIMENSIONS'then
+  if zeroDimensions then a[1].v={x=0,y=0,z=0};a[2].v={x=0,y=0,z=0};return end
   local w,d,h=.8,.8,1.4
   if raisedTest and (p=='prop_am_platform_01a'or p:find('aph1b_floor'))then w,d,h=4,4,.2
   elseif raisedTest and (p:find('stairs')or p:find('step_platform'))then w,d,h=1,1.5,.75
@@ -151,3 +153,13 @@ assert(saved.venues.hotel.room,'automatic room entrance')
 local before=saved.balance;local old=copy(saved.venues.bar.spot);pos={x=99999,y=0,z=0};press(bar,repair)
 assert(saved.balance==before and saved.venues.bar.spot.x==old.x,'owned location unchanged, no second purchase')
 print('PASS: one-button construction for seven venues, no charge on rejected site, existing ownership retained.')
+
+unload();saved={balance=1000000,venues={},earned=0,spent=0,visits=0};zeroDimensions=true;run()
+for i,v in ipairs(list)do
+ pos={x=i*1000,y=0,z=0};local before=saved.balance
+ press(v[1],easy);local x=saved.venues[v[2]]
+ assert(x and x.owned and x.enabled and x.simpleGround,'zero dimensions live-placement fallback '..v[2])
+ assert(saved.balance==before-v[3],'one charge after landed anchor')
+end
+local anchors=0;for _,l in ipairs(logs)do if l:find('IBRA LIVE BUILD anchor landed:',1,true)then anchors=anchors+1 end end;assert(anchors==7,'all 7 venues create physical anchors with zero dimensions')
+print('PASS: zero dimensions fallback builds seven actual mock entities before charge.')
