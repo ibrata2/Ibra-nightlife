@@ -1,0 +1,11 @@
+name: Carball auto build isolated check
+on:
+  push:
+    branches: ['review/carball-auto']
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y lua5.4
+      - run: luac5.4 -p scripts/ibra-carball/main.lua && lua5.4 tests/carball/fake-game.lua
