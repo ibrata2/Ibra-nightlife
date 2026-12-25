@@ -1,0 +1,1032 @@
+{
+  "schema": 1,
+  "title": "IBRA Hotel",
+  "units": "meters",
+  "coordinateSystem": "Z up, right-handed",
+  "width": 22,
+  "depth": 26,
+  "ceiling": 3.6,
+  "staticParts": [
+    {
+      "n": "foundation",
+      "x": 0,
+      "y": 0,
+      "z": -0.25,
+      "dx": 22,
+      "dy": 26,
+      "dz": 0.5,
+      "m": "concrete"
+    },
+    {
+      "n": "roof",
+      "x": 0,
+      "y": 0,
+      "z": 3.72,
+      "dx": 22.5,
+      "dy": 26.5,
+      "dz": 0.24,
+      "m": "roof"
+    },
+    {
+      "n": "front_-11",
+      "x": -6.1,
+      "y": -13,
+      "z": 1.8,
+      "dx": 9.8,
+      "dy": 0.24,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "front_lintel_0",
+      "x": 0,
+      "y": -13,
+      "z": 3,
+      "dx": 2.4,
+      "dy": 0.24,
+      "dz": 1.2000000000000002,
+      "m": "wall"
+    },
+    {
+      "n": "front_end",
+      "x": 6.1,
+      "y": -13,
+      "z": 1.8,
+      "dx": 9.8,
+      "dy": 0.24,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "back_-11",
+      "x": -1.3499999999999996,
+      "y": 13,
+      "z": 1.8,
+      "dx": 19.3,
+      "dy": 0.24,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "back_lintel_9",
+      "x": 9,
+      "y": 13,
+      "z": 3,
+      "dx": 1.4,
+      "dy": 0.24,
+      "dz": 1.2000000000000002,
+      "m": "wall"
+    },
+    {
+      "n": "back_end",
+      "x": 10.35,
+      "y": 13,
+      "z": 1.8,
+      "dx": 1.3000000000000007,
+      "dy": 0.24,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "left",
+      "x": -11,
+      "y": 0,
+      "z": 1.8,
+      "dx": 0.24,
+      "dy": 26,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "right",
+      "x": 11,
+      "y": 0,
+      "z": 1.8,
+      "dx": 0.24,
+      "dy": 26,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "entry_step",
+      "x": 0,
+      "y": -13.6,
+      "z": 0.07,
+      "dx": 2.8,
+      "dy": 1.2,
+      "dz": 0.14,
+      "m": "concrete"
+    },
+    {
+      "n": "reception",
+      "x": 5,
+      "y": -10.5,
+      "z": 0.6,
+      "dx": 3,
+      "dy": 1.1,
+      "dz": 1.2,
+      "m": "wood"
+    },
+    {
+      "n": "lobby_sofa",
+      "x": -6,
+      "y": -10.6,
+      "z": 0.45,
+      "dx": 2.4,
+      "dy": 0.8,
+      "dz": 0.9,
+      "m": "upholstery"
+    },
+    {
+      "n": "room_L0_doorwall-1",
+      "x": -1.7,
+      "y": -6.65,
+      "z": 1.8,
+      "dx": 0.24,
+      "dy": 2.1,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_L0_doorwall1",
+      "x": -1.7,
+      "y": -3.35,
+      "z": 1.8,
+      "dx": 0.24,
+      "dy": 2.1,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_L0_lintel",
+      "x": -1.7,
+      "y": -5,
+      "z": 3,
+      "dx": 0.24,
+      "dy": 1.2,
+      "dz": 1.2,
+      "m": "wall"
+    },
+    {
+      "n": "room_L0_partition",
+      "x": -6.35,
+      "y": -7.75,
+      "z": 1.8,
+      "dx": 9.1,
+      "dy": 0.24,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_L0_bed",
+      "x": -6.3,
+      "y": -4.5,
+      "z": 0.38,
+      "dx": 2,
+      "dy": 2.2,
+      "dz": 0.76,
+      "m": "linen"
+    },
+    {
+      "n": "room_L0_nightstand",
+      "x": -7.699999999999999,
+      "y": -4.5,
+      "z": 0.35,
+      "dx": 0.55,
+      "dy": 0.55,
+      "dz": 0.7,
+      "m": "wood"
+    },
+    {
+      "n": "room_L0_bathroom_screen",
+      "x": -9.6,
+      "y": -6.5,
+      "z": 1.25,
+      "dx": 0.22,
+      "dy": 2.2,
+      "dz": 2.5,
+      "m": "wall"
+    },
+    {
+      "n": "room_L1_doorwall-1",
+      "x": -1.7,
+      "y": -1.15,
+      "z": 1.8,
+      "dx": 0.24,
+      "dy": 2.1,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_L1_doorwall1",
+      "x": -1.7,
+      "y": 2.15,
+      "z": 1.8,
+      "dx": 0.24,
+      "dy": 2.1,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_L1_lintel",
+      "x": -1.7,
+      "y": 0.5,
+      "z": 3,
+      "dx": 0.24,
+      "dy": 1.2,
+      "dz": 1.2,
+      "m": "wall"
+    },
+    {
+      "n": "room_L1_partition",
+      "x": -6.35,
+      "y": -2.25,
+      "z": 1.8,
+      "dx": 9.1,
+      "dy": 0.24,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_L1_bed",
+      "x": -6.3,
+      "y": 1,
+      "z": 0.38,
+      "dx": 2,
+      "dy": 2.2,
+      "dz": 0.76,
+      "m": "linen"
+    },
+    {
+      "n": "room_L1_nightstand",
+      "x": -7.699999999999999,
+      "y": 1,
+      "z": 0.35,
+      "dx": 0.55,
+      "dy": 0.55,
+      "dz": 0.7,
+      "m": "wood"
+    },
+    {
+      "n": "room_L1_bathroom_screen",
+      "x": -9.6,
+      "y": -1,
+      "z": 1.25,
+      "dx": 0.22,
+      "dy": 2.2,
+      "dz": 2.5,
+      "m": "wall"
+    },
+    {
+      "n": "room_L2_doorwall-1",
+      "x": -1.7,
+      "y": 4.35,
+      "z": 1.8,
+      "dx": 0.24,
+      "dy": 2.1,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_L2_doorwall1",
+      "x": -1.7,
+      "y": 7.65,
+      "z": 1.8,
+      "dx": 0.24,
+      "dy": 2.1,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_L2_lintel",
+      "x": -1.7,
+      "y": 6,
+      "z": 3,
+      "dx": 0.24,
+      "dy": 1.2,
+      "dz": 1.2,
+      "m": "wall"
+    },
+    {
+      "n": "room_L2_partition",
+      "x": -6.35,
+      "y": 3.25,
+      "z": 1.8,
+      "dx": 9.1,
+      "dy": 0.24,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_L2_last_partition",
+      "x": -6.35,
+      "y": 8.75,
+      "z": 1.8,
+      "dx": 9.1,
+      "dy": 0.24,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_L2_bed",
+      "x": -6.3,
+      "y": 6.5,
+      "z": 0.38,
+      "dx": 2,
+      "dy": 2.2,
+      "dz": 0.76,
+      "m": "linen"
+    },
+    {
+      "n": "room_L2_nightstand",
+      "x": -7.699999999999999,
+      "y": 6.5,
+      "z": 0.35,
+      "dx": 0.55,
+      "dy": 0.55,
+      "dz": 0.7,
+      "m": "wood"
+    },
+    {
+      "n": "room_L2_bathroom_screen",
+      "x": -9.6,
+      "y": 4.5,
+      "z": 1.25,
+      "dx": 0.22,
+      "dy": 2.2,
+      "dz": 2.5,
+      "m": "wall"
+    },
+    {
+      "n": "room_R0_doorwall-1",
+      "x": 1.7,
+      "y": -6.65,
+      "z": 1.8,
+      "dx": 0.24,
+      "dy": 2.1,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_R0_doorwall1",
+      "x": 1.7,
+      "y": -3.35,
+      "z": 1.8,
+      "dx": 0.24,
+      "dy": 2.1,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_R0_lintel",
+      "x": 1.7,
+      "y": -5,
+      "z": 3,
+      "dx": 0.24,
+      "dy": 1.2,
+      "dz": 1.2,
+      "m": "wall"
+    },
+    {
+      "n": "room_R0_partition",
+      "x": 6.35,
+      "y": -7.75,
+      "z": 1.8,
+      "dx": 9.1,
+      "dy": 0.24,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_R0_bed",
+      "x": 6.3,
+      "y": -4.5,
+      "z": 0.38,
+      "dx": 2,
+      "dy": 2.2,
+      "dz": 0.76,
+      "m": "linen"
+    },
+    {
+      "n": "room_R0_nightstand",
+      "x": 7.699999999999999,
+      "y": -4.5,
+      "z": 0.35,
+      "dx": 0.55,
+      "dy": 0.55,
+      "dz": 0.7,
+      "m": "wood"
+    },
+    {
+      "n": "room_R0_bathroom_screen",
+      "x": 9.6,
+      "y": -6.5,
+      "z": 1.25,
+      "dx": 0.22,
+      "dy": 2.2,
+      "dz": 2.5,
+      "m": "wall"
+    },
+    {
+      "n": "room_R1_doorwall-1",
+      "x": 1.7,
+      "y": -1.15,
+      "z": 1.8,
+      "dx": 0.24,
+      "dy": 2.1,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_R1_doorwall1",
+      "x": 1.7,
+      "y": 2.15,
+      "z": 1.8,
+      "dx": 0.24,
+      "dy": 2.1,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_R1_lintel",
+      "x": 1.7,
+      "y": 0.5,
+      "z": 3,
+      "dx": 0.24,
+      "dy": 1.2,
+      "dz": 1.2,
+      "m": "wall"
+    },
+    {
+      "n": "room_R1_partition",
+      "x": 6.35,
+      "y": -2.25,
+      "z": 1.8,
+      "dx": 9.1,
+      "dy": 0.24,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_R1_bed",
+      "x": 6.3,
+      "y": 1,
+      "z": 0.38,
+      "dx": 2,
+      "dy": 2.2,
+      "dz": 0.76,
+      "m": "linen"
+    },
+    {
+      "n": "room_R1_nightstand",
+      "x": 7.699999999999999,
+      "y": 1,
+      "z": 0.35,
+      "dx": 0.55,
+      "dy": 0.55,
+      "dz": 0.7,
+      "m": "wood"
+    },
+    {
+      "n": "room_R1_bathroom_screen",
+      "x": 9.6,
+      "y": -1,
+      "z": 1.25,
+      "dx": 0.22,
+      "dy": 2.2,
+      "dz": 2.5,
+      "m": "wall"
+    },
+    {
+      "n": "room_R2_doorwall-1",
+      "x": 1.7,
+      "y": 4.35,
+      "z": 1.8,
+      "dx": 0.24,
+      "dy": 2.1,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_R2_doorwall1",
+      "x": 1.7,
+      "y": 7.65,
+      "z": 1.8,
+      "dx": 0.24,
+      "dy": 2.1,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_R2_lintel",
+      "x": 1.7,
+      "y": 6,
+      "z": 3,
+      "dx": 0.24,
+      "dy": 1.2,
+      "dz": 1.2,
+      "m": "wall"
+    },
+    {
+      "n": "room_R2_partition",
+      "x": 6.35,
+      "y": 3.25,
+      "z": 1.8,
+      "dx": 9.1,
+      "dy": 0.24,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_R2_last_partition",
+      "x": 6.35,
+      "y": 8.75,
+      "z": 1.8,
+      "dx": 9.1,
+      "dy": 0.24,
+      "dz": 3.6,
+      "m": "wall"
+    },
+    {
+      "n": "room_R2_bed",
+      "x": 6.3,
+      "y": 6.5,
+      "z": 0.38,
+      "dx": 2,
+      "dy": 2.2,
+      "dz": 0.76,
+      "m": "linen"
+    },
+    {
+      "n": "room_R2_nightstand",
+      "x": 7.699999999999999,
+      "y": 6.5,
+      "z": 0.35,
+      "dx": 0.55,
+      "dy": 0.55,
+      "dz": 0.7,
+      "m": "wood"
+    },
+    {
+      "n": "room_R2_bathroom_screen",
+      "x": 9.6,
+      "y": 4.5,
+      "z": 1.25,
+      "dx": 0.22,
+      "dy": 2.2,
+      "dz": 2.5,
+      "m": "wall"
+    }
+  ],
+  "doors": [
+    {
+      "id": "door_1",
+      "center": [
+        0,
+        -13,
+        0
+      ],
+      "width": 2.4,
+      "height": 2.4,
+      "wallNormal": "y",
+      "leaves": [
+        {
+          "hinge": [
+            -1.2,
+            -13,
+            0
+          ],
+          "closedDirection": [
+            1,
+            0
+          ],
+          "openAngleDeg": 90,
+          "width": 1.18,
+          "height": 2.36,
+          "thickness": 0.07,
+          "material": "wood",
+          "closedBox": {
+            "x": -0.61,
+            "y": -13,
+            "z": 1.18,
+            "dx": 1.18,
+            "dy": 0.07,
+            "dz": 2.36
+          },
+          "openBox": {
+            "x": -1.2,
+            "y": -12.41,
+            "z": 1.18,
+            "dx": 0.07,
+            "dy": 1.18,
+            "dz": 2.36
+          }
+        },
+        {
+          "hinge": [
+            1.2,
+            -13,
+            0
+          ],
+          "closedDirection": [
+            -1,
+            0
+          ],
+          "openAngleDeg": -90,
+          "width": 1.18,
+          "height": 2.36,
+          "thickness": 0.07,
+          "material": "wood",
+          "closedBox": {
+            "x": 0.61,
+            "y": -13,
+            "z": 1.18,
+            "dx": 1.18,
+            "dy": 0.07,
+            "dz": 2.36
+          },
+          "openBox": {
+            "x": 1.2,
+            "y": -12.41,
+            "z": 1.18,
+            "dx": 0.07,
+            "dy": 1.18,
+            "dz": 2.36
+          }
+        }
+      ]
+    },
+    {
+      "id": "door_2",
+      "center": [
+        9,
+        13,
+        0
+      ],
+      "width": 1.4,
+      "height": 2.4,
+      "wallNormal": "y",
+      "leaves": [
+        {
+          "hinge": [
+            8.3,
+            13,
+            0
+          ],
+          "closedDirection": [
+            1,
+            0
+          ],
+          "openAngleDeg": -90,
+          "width": 1.38,
+          "height": 2.36,
+          "thickness": 0.07,
+          "material": "wood",
+          "closedBox": {
+            "x": 8.99,
+            "y": 13,
+            "z": 1.18,
+            "dx": 1.38,
+            "dy": 0.07,
+            "dz": 2.36
+          },
+          "openBox": {
+            "x": 8.3,
+            "y": 12.31,
+            "z": 1.18,
+            "dx": 0.07,
+            "dy": 1.38,
+            "dz": 2.36
+          }
+        }
+      ]
+    },
+    {
+      "id": "door_3",
+      "center": [
+        -1.7,
+        -5,
+        0
+      ],
+      "width": 1.2,
+      "height": 2.4,
+      "wallNormal": "x",
+      "leaves": [
+        {
+          "hinge": [
+            -1.7,
+            -5.6,
+            0
+          ],
+          "closedDirection": [
+            0,
+            1
+          ],
+          "openAngleDeg": 90,
+          "width": 1.18,
+          "height": 2.36,
+          "thickness": 0.07,
+          "material": "wood",
+          "closedBox": {
+            "x": -1.7,
+            "y": -5.01,
+            "z": 1.18,
+            "dx": 0.07,
+            "dy": 1.18,
+            "dz": 2.36
+          },
+          "openBox": {
+            "x": -2.29,
+            "y": -5.6,
+            "z": 1.18,
+            "dx": 1.18,
+            "dy": 0.07,
+            "dz": 2.36
+          }
+        }
+      ]
+    },
+    {
+      "id": "door_4",
+      "center": [
+        -1.7,
+        0.5,
+        0
+      ],
+      "width": 1.2,
+      "height": 2.4,
+      "wallNormal": "x",
+      "leaves": [
+        {
+          "hinge": [
+            -1.7,
+            -0.09999999999999998,
+            0
+          ],
+          "closedDirection": [
+            0,
+            1
+          ],
+          "openAngleDeg": 90,
+          "width": 1.18,
+          "height": 2.36,
+          "thickness": 0.07,
+          "material": "wood",
+          "closedBox": {
+            "x": -1.7,
+            "y": 0.49,
+            "z": 1.18,
+            "dx": 0.07,
+            "dy": 1.18,
+            "dz": 2.36
+          },
+          "openBox": {
+            "x": -2.29,
+            "y": -0.09999999999999994,
+            "z": 1.18,
+            "dx": 1.18,
+            "dy": 0.07,
+            "dz": 2.36
+          }
+        }
+      ]
+    },
+    {
+      "id": "door_5",
+      "center": [
+        -1.7,
+        6,
+        0
+      ],
+      "width": 1.2,
+      "height": 2.4,
+      "wallNormal": "x",
+      "leaves": [
+        {
+          "hinge": [
+            -1.7,
+            5.4,
+            0
+          ],
+          "closedDirection": [
+            0,
+            1
+          ],
+          "openAngleDeg": 90,
+          "width": 1.18,
+          "height": 2.36,
+          "thickness": 0.07,
+          "material": "wood",
+          "closedBox": {
+            "x": -1.7,
+            "y": 5.99,
+            "z": 1.18,
+            "dx": 0.07,
+            "dy": 1.18,
+            "dz": 2.36
+          },
+          "openBox": {
+            "x": -2.29,
+            "y": 5.4,
+            "z": 1.18,
+            "dx": 1.18,
+            "dy": 0.07,
+            "dz": 2.36
+          }
+        }
+      ]
+    },
+    {
+      "id": "door_6",
+      "center": [
+        1.7,
+        -5,
+        0
+      ],
+      "width": 1.2,
+      "height": 2.4,
+      "wallNormal": "x",
+      "leaves": [
+        {
+          "hinge": [
+            1.7,
+            -5.6,
+            0
+          ],
+          "closedDirection": [
+            0,
+            1
+          ],
+          "openAngleDeg": -90,
+          "width": 1.18,
+          "height": 2.36,
+          "thickness": 0.07,
+          "material": "wood",
+          "closedBox": {
+            "x": 1.7,
+            "y": -5.01,
+            "z": 1.18,
+            "dx": 0.07,
+            "dy": 1.18,
+            "dz": 2.36
+          },
+          "openBox": {
+            "x": 2.29,
+            "y": -5.6,
+            "z": 1.18,
+            "dx": 1.18,
+            "dy": 0.07,
+            "dz": 2.36
+          }
+        }
+      ]
+    },
+    {
+      "id": "door_7",
+      "center": [
+        1.7,
+        0.5,
+        0
+      ],
+      "width": 1.2,
+      "height": 2.4,
+      "wallNormal": "x",
+      "leaves": [
+        {
+          "hinge": [
+            1.7,
+            -0.09999999999999998,
+            0
+          ],
+          "closedDirection": [
+            0,
+            1
+          ],
+          "openAngleDeg": -90,
+          "width": 1.18,
+          "height": 2.36,
+          "thickness": 0.07,
+          "material": "wood",
+          "closedBox": {
+            "x": 1.7,
+            "y": 0.49,
+            "z": 1.18,
+            "dx": 0.07,
+            "dy": 1.18,
+            "dz": 2.36
+          },
+          "openBox": {
+            "x": 2.29,
+            "y": -0.09999999999999994,
+            "z": 1.18,
+            "dx": 1.18,
+            "dy": 0.07,
+            "dz": 2.36
+          }
+        }
+      ]
+    },
+    {
+      "id": "door_8",
+      "center": [
+        1.7,
+        6,
+        0
+      ],
+      "width": 1.2,
+      "height": 2.4,
+      "wallNormal": "x",
+      "leaves": [
+        {
+          "hinge": [
+            1.7,
+            5.4,
+            0
+          ],
+          "closedDirection": [
+            0,
+            1
+          ],
+          "openAngleDeg": -90,
+          "width": 1.18,
+          "height": 2.36,
+          "thickness": 0.07,
+          "material": "wood",
+          "closedBox": {
+            "x": 1.7,
+            "y": 5.99,
+            "z": 1.18,
+            "dx": 0.07,
+            "dy": 1.18,
+            "dz": 2.36
+          },
+          "openBox": {
+            "x": 2.29,
+            "y": 5.4,
+            "z": 1.18,
+            "dx": 1.18,
+            "dy": 0.07,
+            "dz": 2.36
+          }
+        }
+      ]
+    }
+  ],
+  "rooms": [
+    {
+      "id": "room_L0",
+      "x": -6.3,
+      "y": -5,
+      "doorX": -1.7,
+      "doorY": -5,
+      "doorWidth": 1.2
+    },
+    {
+      "id": "room_L1",
+      "x": -6.3,
+      "y": 0.5,
+      "doorX": -1.7,
+      "doorY": 0.5,
+      "doorWidth": 1.2
+    },
+    {
+      "id": "room_L2",
+      "x": -6.3,
+      "y": 6,
+      "doorX": -1.7,
+      "doorY": 6,
+      "doorWidth": 1.2
+    },
+    {
+      "id": "room_R0",
+      "x": 6.3,
+      "y": -5,
+      "doorX": 1.7,
+      "doorY": -5,
+      "doorWidth": 1.2
+    },
+    {
+      "id": "room_R1",
+      "x": 6.3,
+      "y": 0.5,
+      "doorX": 1.7,
+      "doorY": 0.5,
+      "doorWidth": 1.2
+    },
+    {
+      "id": "room_R2",
+      "x": 6.3,
+      "y": 6,
+      "doorX": 1.7,
+      "doorY": 6,
+      "doorWidth": 1.2
+    }
+  ],
+  "navigation": {
+    "capsuleRadius": 0.3,
+    "capsuleHeight": 1.8,
+    "maxStep": 0.2,
+    "grid": 0.25
+  },
+  "notes": "Engine-neutral original architecture; not a game-ready mod package."
+}

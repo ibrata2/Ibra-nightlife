@@ -1,0 +1,164 @@
+{
+  "test": "independent geometry grid route check",
+  "notInGame": true,
+  "results": [
+    {
+      "name": "IBRA Bar",
+      "shell": true,
+      "doors": [
+        {
+          "id": "door_1",
+          "openPass": true,
+          "closedBlocks": true
+        },
+        {
+          "id": "door_2",
+          "openPass": true,
+          "closedBlocks": true
+        }
+      ],
+      "rooms": [
+        {
+          "name": "bar service",
+          "reachable": true
+        },
+        {
+          "name": "seating",
+          "reachable": true
+        }
+      ],
+      "reachableGridCells": 3224,
+      "passed": true
+    },
+    {
+      "name": "IBRA disco",
+      "shell": true,
+      "doors": [
+        {
+          "id": "door_1",
+          "openPass": true,
+          "closedBlocks": true
+        },
+        {
+          "id": "door_2",
+          "openPass": true,
+          "closedBlocks": true
+        }
+      ],
+      "rooms": [
+        {
+          "name": "dance floor",
+          "reachable": true
+        },
+        {
+          "name": "DJ stage",
+          "reachable": true
+        }
+      ],
+      "reachableGridCells": 8415,
+      "passed": true
+    },
+    {
+      "name": "IBRA nightclub",
+      "shell": true,
+      "doors": [
+        {
+          "id": "door_1",
+          "openPass": true,
+          "closedBlocks": true
+        },
+        {
+          "id": "door_2",
+          "openPass": true,
+          "closedBlocks": true
+        }
+      ],
+      "rooms": [
+        {
+          "name": "dance floor",
+          "reachable": true
+        },
+        {
+          "name": "DJ stage",
+          "reachable": true
+        }
+      ],
+      "reachableGridCells": 12405,
+      "passed": true
+    },
+    {
+      "name": "IBRA Hotel",
+      "shell": true,
+      "doors": [
+        {
+          "id": "door_1",
+          "openPass": true,
+          "closedBlocks": true
+        },
+        {
+          "id": "door_2",
+          "openPass": true,
+          "closedBlocks": true
+        },
+        {
+          "id": "door_3",
+          "openPass": true,
+          "closedBlocks": true
+        },
+        {
+          "id": "door_4",
+          "openPass": true,
+          "closedBlocks": true
+        },
+        {
+          "id": "door_5",
+          "openPass": true,
+          "closedBlocks": true
+        },
+        {
+          "id": "door_6",
+          "openPass": true,
+          "closedBlocks": true
+        },
+        {
+          "id": "door_7",
+          "openPass": true,
+          "closedBlocks": true
+        },
+        {
+          "id": "door_8",
+          "openPass": true,
+          "closedBlocks": true
+        }
+      ],
+      "rooms": [
+        {
+          "name": "room_L0",
+          "reachable": true
+        },
+        {
+          "name": "room_L1",
+          "reachable": true
+        },
+        {
+          "name": "room_L2",
+          "reachable": true
+        },
+        {
+          "name": "room_R0",
+          "reachable": true
+        },
+        {
+          "name": "room_R1",
+          "reachable": true
+        },
+        {
+          "name": "room_R2",
+          "reachable": true
+        }
+      ],
+      "reachableGridCells": 8229,
+      "passed": true
+    }
+  ]
+}
