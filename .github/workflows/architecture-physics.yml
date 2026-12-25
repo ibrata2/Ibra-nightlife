@@ -1,0 +1,29 @@
+name: Validate independent architecture physics
+on:
+  push:
+    branches: [review/ibra-sports]
+    paths: ['architecture/portable/physics/**', '.github/workflows/architecture-physics.yml']
+permissions:
+  contents: read
+jobs:
+  physics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install verified official Godot release
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          base=https://github.com/godotengine/godot/releases/download/4.4.1-stable
+          asset=Godot_v4.4.1-stable_linux.x86_64.zip
+          curl -fL --retry 3 "$base/$asset" -o "$asset"
+          curl -fL --retry 3 "$base/SHA512-SUMS.txt" -o SHA512-SUMS.txt
+          grep -F "$asset" SHA512-SUMS.txt | sha512sum --check -
+          unzip -q "$asset" -d godot-physics
+      - name: Test actual 3D colliders on original assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/godot-physics/Godot_v4.4.1-stable_linux.x86_64" --headless --path architecture/portable/physics --script res://test_physics.gd -- "$GITHUB_WORKSPACE/architecture/portable"
